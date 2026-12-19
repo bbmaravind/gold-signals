@@ -19,6 +19,9 @@ class Bot:
         self.state = {"chats": {}, "offset": 0}
         if self.store.exists():
             self.state.update(json.loads(self.store.read_text(encoding="utf-8")))
+        for c in config.get("TELEGRAM_CHAT_IDS").replace(";", ",").split(","):   # fixed chats (survive a lost data/ folder)
+            if c.strip():
+                self.state["chats"].setdefault(c.strip(), "fixed")
 
     def _save(self):
         self.store.parent.mkdir(parents=True, exist_ok=True)

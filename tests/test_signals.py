@@ -72,3 +72,38 @@ def test_bot_join_needs_code(tmp_path, monkeypatch):
     bot.call = lambda method, **p: {"result": msgs} if method == "getUpdates" else sent.append(p) or {"ok": True}
     bot.poll()
     assert list(bot.state["chats"]) == ["22"] and bot.state["offset"] == 3
+
+
+def test_catch_up_same_as_every_minute(tmp_path):
+    d = fake_bars(12000)
+    runs = {}
+    for every in (1, 7):
+        f, b = FakeFeed(d), FakeBot()
+        svc = Service(f, b, state_file=tmp_path / f"s{every}.json", bars=8000)
+        for k in range(8000, 10000, every):
+            f.i = k; svc.step()
+        f.i = 10000; svc.step()
+        runs[every] = {k: v["state"] for k, v in svc.st["sent"].items()}
+    assert runs[1] == runs[7]
+
+
+def test_twelvedata_feed(tmp_path, monkeypatch):
+    from gold_signals.feed import TwelveDataFeed
+    f = TwelveDataFeed(key="x", cache=tmp_path / "bars.pkl")
+    now = pd.Timestamp.now("UTC").tz_localize(None).floor("min")
+    idx = pd.date_range(end=now, periods=3000, freq="1min")
+    fake = pd.DataFrame({"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}, index=idx)
+    calls = []
+    def get(**p):
+        calls.append(p)
+        if "end_date" in p:
+            return pd.DataFrame()
+        if "start_date" in p:
+            return fake[fake.index >= pd.Timestamp(p["start_date"])]
+        return fake
+    f._get = get
+    d = f.bars(60000)
+    assert len(d) == 2999 and d.spread.iloc[0] == 32           # forming candle dropped
+    utc = idx[-2]; srv = d.index[-1]
+    assert abs((srv - utc).total_seconds() / 3600) in (2, 3)  # server = New York + 7h = UTC + 2/3h
+    d2 = f.bars(60000); assert "start_date" in calls[-1] and len(d2) == 2999

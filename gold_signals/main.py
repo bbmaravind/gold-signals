@@ -5,7 +5,10 @@
   - after the last status of the day, a summary of the day's signals.
 Run:  python -m gold_signals.main      (see README.md)"""
 import json
+import sys
 import time
+
+import pandas as pd
 import traceback
 from datetime import datetime
 
@@ -97,24 +100,48 @@ class Service:
         d = self.feed.bars(self.n)
         return fmt_status(d, self.st, [s for s in self.st["sent"].values() if s["state"] in ("waiting", "open")], d.index[-1])
 
-    def step(self):
-        """Process the newest closed candle (once). Returns the messages it sent."""
-        d = self.feed.bars(self.n); last = d.index[-1]
+    def step(self, max_catch_up=120):
+        """Process every closed candle since the last run (one per minute on a PC; a batch when run every few
+        minutes on GitHub). Returns the messages it sent."""
+        d = self.feed.bars(self.n); last = d.index[-1]; self._last_px = float(d["close"].iloc[-1])
         if self.st["last_bar"] == str(last):
             return []
-        if self.st["started"] is None:
-            self.st["started"] = str(last)
+        if self.st["started"] is None or self.st["last_bar"] is None:
+            self.st["started"] = str(last); todo = [len(d) - 1]
+        else:
+            prev = pd.Timestamp(self.st["last_bar"])
+            todo = [i for i in range(max(0, len(d) - max_catch_up), len(d)) if d.index[i] > prev]
+        sent, status_due, day_due = [], False, False
+        for i in todo:
+            w = d.iloc[: i + 1]; b = w.index[-1]
+            sent += self._candle(w, late_min=(len(d) - 1 - i))
+            if b.minute % 30 == 29 and b.dayofweek < 5:
+                status_due = True
+                day_due = day_due or (b.hour == 23 and b.minute == 29)
         self.st["last_bar"] = str(last)
-        sent = []
+        if status_due and not any(m.startswith(("🟢", "🔴")) for m in sent):
+            waiting = [s for s in self.st["sent"].values() if s["state"] in ("waiting", "open")]
+            msg = fmt_status(d, self.st, waiting, last); self.bot.broadcast(msg); sent.append(msg)
+        if day_due:
+            day = [{**v, "time": _ts(v["time"])} for v in self.st["sent"].values() if v["time"][:10] == str(last.date())]
+            msg = fmt_day(day, last); self.bot.broadcast(msg); sent.append(msg)
+        self.save()
+        return sent
+
+    def _candle(self, d, late_min=0):
+        last = d.index[-1]; sent = []
         sigs = {s["id"]: s for s in core.find_signals(d)}
-        # 1) new signals (only those that appeared since the service started, at most 3 minutes old)
+        # 1) new signals (only those that appeared since the service started, at most 3 minutes old at that candle)
         for sid, s in sigs.items():
             if sid in self.st["sent"] or str(s["time"]) < self.st["started"] or (last - s["time"]).total_seconds() > 180:
                 continue
             if s["state"] in ("target", "stop", "time"):
                 continue
-            msg = fmt_signal(s); self.bot.broadcast(msg); sent.append(msg)
-            self.st["sent"][sid] = {k: (str(v) if k in ("time", "valid_until", "fill_time", "exit_time") and v is not None else v) for k, v in s.items()}
+            msg = fmt_signal(s)
+            if late_min >= 3:
+                msg += f"\n⚠️ <b>Sent {late_min} min late</b> (cloud delay) - gold is now {_money(self.feed_last)}. Check before entering."
+            self.bot.broadcast(msg); sent.append(msg)
+            self.st["sent"][sid] = _store(s)
         # 2) follow the signals already sent
         for sid, old in list(self.st["sent"].items()):
             if old["state"] not in ("waiting", "open"):
@@ -128,19 +155,18 @@ class Service:
                     self.st["sent"][sid] = upd
                     if msg: self.bot.broadcast(msg); sent.append(msg)
                 continue
-            if now["state"] != old["state"] or (now.get("entry") != old.get("entry") and now["state"] == "open"):
-                msg = fmt_update(now, old["state"])
-                self.st["sent"][sid] = {k: (str(v) if k in ("time", "valid_until", "fill_time", "exit_time") and v is not None else v) for k, v in now.items()}
+            if now["state"] != old["state"]:
+                msg = fmt_update(now, old["state"]); self.st["sent"][sid] = _store(now)
                 if msg: self.bot.broadcast(msg); sent.append(msg)
-        # 3) every 30 minutes (Mon-Fri): status if nothing new was sent on this candle; day summary after the last one
-        if last.minute % 30 == 29 and last.dayofweek < 5 and not any(m.startswith(("🟢", "🔴")) for m in sent):
-            waiting = [s for s in self.st["sent"].values() if s["state"] in ("waiting", "open")]
-            msg = fmt_status(d, self.st, waiting, last); self.bot.broadcast(msg); sent.append(msg)
-            if last.hour == 23 and last.minute == 29:
-                day = [{**v, "time": _ts(v["time"])} for v in self.st["sent"].values() if v["time"][:10] == str(last.date())]
-                msg = fmt_day(day, last); self.bot.broadcast(msg); sent.append(msg)
-        self.save()
         return sent
+
+    @property
+    def feed_last(self):
+        return getattr(self, "_last_px", 0.0)
+
+
+def _store(s):
+    return {k: (str(v) if k in ("time", "valid_until", "fill_time", "exit_time") and v is not None else v) for k, v in s.items()}
 
 
 def _ts(x):
@@ -149,23 +175,30 @@ def _ts(x):
 
 
 def main():
+    """python -m gold_signals.main          run forever (PC)
+       python -m gold_signals.main --once   process what is new and exit (GitHub Actions, every 5 minutes)"""
     config.load_env()
-    from .feed import MT5Feed
+    from .feed import make_feed
     from .telegram import Bot
-    feed = MT5Feed(); sym = feed.connect(); bot = Bot()
+    once = "--once" in sys.argv
+    feed = make_feed(); sym = feed.connect(); bot = Bot()
     if not bot.token:
-        raise SystemExit("Set TELEGRAM_BOT_TOKEN in .env first (see README.md)")
+        raise SystemExit("Set TELEGRAM_BOT_TOKEN first (see README.md)")
     svc = Service(feed, bot)
-    print(f"Gold Signals running on {sym}. Subscribers: {len(bot.state['chats'])}. Ctrl+C to stop.")
+    print(f"Gold Signals on {sym} ({type(feed).__name__}). Subscribers: {len(bot.state['chats'])}.")
     while True:
         try:
             bot.poll(on_status=svc.status_text)
             for m in svc.step():
                 print(datetime.now().strftime("%H:%M:%S"), m.splitlines()[0])
+            if once:
+                print("done, last candle", svc.st["last_bar"]); return
         except KeyboardInterrupt:
             raise
         except Exception:
             traceback.print_exc()
+            if once:
+                raise SystemExit(1)
             time.sleep(20)
         time.sleep(10)
 
