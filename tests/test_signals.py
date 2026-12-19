@@ -58,7 +58,7 @@ def test_service_replay(tmp_path):
     svc = Service(f, b, state_file=tmp_path / "state.json", bars=8000)
     for k in range(8000, 9500):
         f.i = k; svc.step()
-    assert any(m.startswith("⚪") for m in b.out)          # 30-minute status messages
+    assert not any(m.startswith("⚪") for m in b.out)      # no idle status: messages only about trades
     st = json.loads((tmp_path / "state.json").read_text())
     assert st["last_bar"]
     n = len(b.out); svc.step(); assert len(b.out) == n    # same candle twice -> nothing new

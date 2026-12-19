@@ -2,15 +2,16 @@
 
 Two kinds of signal, both tested on 5 years of XM gold (2022-2026) with the real spread:
 
-TREND (checked every 30 minutes, Monday-Friday): the market is busy (5-min ATR at least 8 x the spread), the 1-hour and
-  15-minute trends (EMA20 vs EMA50 on closed candles) and the 5-minute VWAP signal all point the same way.
-  Market order at the next price; stop 1.5 x the 5-min ATR; target 1:3. One trend trade at a time.
-  Backtest: ~2.4 a day, 27% won, +0.06 R a trade (lost in 2023).
+TREND (checked every 10 minutes, Monday-Friday): the market is busy (5-min ATR at least 8 x the spread), the 4-hour,
+  1-hour and 15-minute trends (EMA20 vs EMA50 on closed candles) and the 5-minute VWAP signal all point the same way.
+  Market order at the next price; stop 1.5 x the 5-min ATR, never more than $6 (else no trade); target 1:3.
+  When the trade is 1R in profit the stop moves to entry + 0.1R. At most 2 trend trades open at once.
+  Backtest 2022-2026: ~3.1 a day, 18% hit the target, 31% closed near entry after the stop move, 51% lost; +0.07 R a trade.
 
 SMC (whenever its setup forms): 4-hour trend (last break of structure + EMA50 slope agree) -> a 15-minute liquidity
   sweep in that direction -> a 15-minute fair value gap within 12 candles -> a LIMIT order at the edge of the gap,
-  valid for 24 fifteen-minute candles (6 h); stop just beyond the sweep; target 1:2. One SMC trade at a time.
-  Backtest: ~14 a month, 37% won, +0.10 R a trade, every year up.
+  valid for 24 fifteen-minute candles (6 h); stop just beyond the sweep, never more than $6; target 1:2.
+  One SMC trade at a time. Backtest: ~0.3 a day, 37% won, +0.11 R a trade.
 
 find_signals(bars) gives every signal on the bars (each with its outcome so far), exactly as in the backtests.
 """
@@ -18,6 +19,10 @@ import numpy as np
 import pandas as pd
 
 POINT = 0.01                     # XM gold: spread is in points of $0.01
+MAX_STOP = 6.0                   # $ - signals with a wider stop are skipped
+TREND_EVERY = 10                 # minutes between TREND checks
+TREND_RR, TREND_MAX_OPEN = 3.0, 2
+BE_AT, BE_TO = 1.0, 0.1          # TREND: at +1R move the stop to entry + 0.1R
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -132,6 +137,24 @@ def _walk(H, L, C, SP, k, s, ent, stp, tgt, last):
     return None, None, None
 
 
+def _walk_be(H, L, C, SP, k, s, ent, stp, tgt, last, be_at, be_to):
+    """Like _walk, but once the trade is be_at x risk in profit the stop moves to entry + be_to x risk.
+    Returns (result $, exit bar, why, bar where the stop moved or None)."""
+    n = len(C); risk = (ent - stp) * s; moved = None
+    for m in range(k, min(n, last)):
+        lo = L[m] if s > 0 else L[m] + SP[m]; hi = H[m] if s > 0 else H[m] + SP[m]
+        if (s > 0 and lo <= stp) or (s < 0 and hi >= stp):
+            return (stp - ent) * s, m, ("breakeven" if moved is not None else "stop"), moved
+        if (s > 0 and hi >= tgt) or (s < 0 and lo <= tgt):
+            return (tgt - ent) * s, m, "target", moved
+        if moved is None and ((hi - ent) if s > 0 else (ent - lo)) >= be_at * risk:
+            stp = ent + s * be_to * risk; moved = m
+    if last <= n:
+        m = last - 1
+        return ((C[m] + (0.0 if s > 0 else SP[m])) - ent) * s, m, "time", moved
+    return None, None, None, moved
+
+
 # ------------------------------------------------------------------------------------------------ signals
 def find_signals(d, trend=True, smc=True):
     """All signals on these 1-minute bars (index = server time; columns open/high/low/close/volume/spread).
@@ -146,28 +169,32 @@ def find_signals(d, trend=True, smc=True):
     if trend:
         a5 = closed(atr_mean(rs(d, 5)), 5, idx).values
         sx = np.where(SP > 0, a5 / np.where(SP > 0, SP, 1.0), np.nan)
-        s5 = vwap_side(d); t15 = ema_trend(d, 15); t60 = ema_trend(d, 60)
-        busy_until = -1
-        for q in np.nonzero(((mins % 30) == 29) & (dow < 5))[0]:
-            if q <= busy_until or q + 1 >= n + 1 or hrs[q] >= 21 or not np.isfinite(a5[q]) or not (np.nan_to_num(sx[q]) >= 8):
+        s5 = vwap_side(d); t15 = ema_trend(d, 15); t60 = ema_trend(d, 60); t240 = ema_trend(d, 240)
+        ends = []
+        for q in np.nonzero(((mins % TREND_EVERY) == TREND_EVERY - 1) & (dow < 5))[0]:
+            if hrs[q] >= 21 or not np.isfinite(a5[q]) or not (np.nan_to_num(sx[q]) >= 8):
                 continue
             s = int(s5[q])
-            if s == 0 or t60[q] != s or t15[q] != s:
+            if s == 0 or t60[q] != s or t15[q] != s or t240[q] != s:
+                continue
+            ends = [x for x in ends if x >= q]
+            if len(ends) >= TREND_MAX_OPEN:
                 continue
             k = q + 1
             ent = (O[k] + (SP[k] if s > 0 else 0.0)) if k < n else (C[q] + (SP[q] if s > 0 else 0.0))
             stp = ent - s * 1.5 * a5[q]; risk = (ent - stp) * s
-            if risk < 1.0:
+            if risk < 1.0 or risk > MAX_STOP:
                 continue
-            tgt = ent + s * 3.0 * risk
-            sig = dict(kind="TREND", side=s, time=idx[q], order="market", entry=round(ent, 2), stop=round(stp, 2), target=round(tgt, 2), rr=3.0,
-                       valid_until=None, reason=f"busy market ({sx[q]:.0f}x the spread), 1h + 15m trend and 5-min VWAP all {'UP' if s > 0 else 'DOWN'}")
+            tgt = ent + s * TREND_RR * risk
+            sig = dict(kind="TREND", side=s, time=idx[q], order="market", entry=round(ent, 2), stop=round(stp, 2), target=round(tgt, 2),
+                       rr=TREND_RR, valid_until=None, be_price=round(ent + s * BE_TO * risk, 2), be_trigger=round(ent + s * BE_AT * risk, 2),
+                       reason=f"busy market ({sx[q]:.0f}x the spread), 4h + 1h + 15m trend and 5-min VWAP all {'UP' if s > 0 else 'DOWN'}")
             if k >= n:
-                sig.update(state="open", fill_time=None, exit_time=None, result_R=None); out.append(sig); busy_until = n; continue
-            r, xm, why = _walk(H, L, C, SP, k, s, ent, stp, tgt, k + 1440)
+                sig.update(state="open", fill_time=None, exit_time=None, result_R=None, be_time=None); out.append(sig); ends.append(n + 10 ** 6); continue
+            r, xm, why, mv = _walk_be(H, L, C, SP, k, s, ent, stp, tgt, k + 1440, BE_AT, BE_TO)
             sig.update(fill_time=idx[k], state="open" if r is None else why, exit_time=None if r is None else idx[xm],
-                       result_R=None if r is None else round(r / risk, 2))
-            out.append(sig); busy_until = n if r is None else xm
+                       result_R=None if r is None else round(r / risk, 2), be_time=None if mv is None else idx[mv])
+            out.append(sig); ends.append(n + 10 ** 6 if r is None else xm)
     if smc:
         D4, h4, l4, c4, _ = bars_tf(d, 240)
         b4, ch4, _ = smc_events(h4, l4, c4)
@@ -208,7 +235,7 @@ def find_signals(d, trend=True, smc=True):
                     continue                                            # expired unfilled -> never a trade (as in the backtest)
                 sp_now = SP[known]; ent_plan = edge + (sp_now if s > 0 else 0.0)        # live: the pending limit order
                 stp = sweep - s * (0.1 * a15[i] + sp_now); risk = (ent_plan - stp) * s
-                if risk <= 3 * sp_now or risk > 4 * a15[i]:
+                if risk <= 3 * sp_now or risk > 4 * a15[i] or risk > MAX_STOP:
                     continue
                 out.append(dict(kind="SMC", side=s, time=idx[known], order="limit", entry=round(ent_plan, 2), stop=round(stp, 2),
                                 target=round(ent_plan + s * 2.0 * risk, 2), rr=2.0, valid_until=expiry, reason=reason,
@@ -219,7 +246,7 @@ def find_signals(d, trend=True, smc=True):
             if (s > 0 and O[t0] < zt) or (s < 0 and O[t0] > zb):
                 ent = O[t0] + (SP[t0] if s > 0 else 0.0)
             stp2 = sweep - s * (0.1 * a15[i] + SP[t0]); risk2 = (ent - stp2) * s
-            if risk2 <= 3 * SP[t0] or risk2 > 4 * a15[i]:
+            if risk2 <= 3 * SP[t0] or risk2 > 4 * a15[i] or risk2 > MAX_STOP:
                 continue
             tgt2 = ent + s * 2.0 * risk2
             sig = dict(kind="SMC", side=s, time=idx[known], order="limit", entry=round(ent, 2), stop=round(stp2, 2), target=round(tgt2, 2),

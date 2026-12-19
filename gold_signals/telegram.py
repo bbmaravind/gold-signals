@@ -70,10 +70,11 @@ class Bot:
 
 
 WELCOME = ("✅ <b>You will receive the GOLD (XAUUSD) signals</b> - Monday to Friday.\n\n"
-           "• <b>TREND</b> signals (checked every 30 min): market order, stop 1.5x the 5-min range, target <b>1:3</b>.\n"
-           "  Backtest 2022-26: ~2 a day, 27% won, +0.06R a trade.\n"
-           "• <b>SMC</b> signals (when the setup forms): a LIMIT order at the fair value gap, valid ~6 h, target <b>1:2</b>.\n"
-           "  Backtest 2022-26: ~3 a week, 37% won, +0.10R a trade.\n\n"
-           "Most signals LOSE (about 2 in 3) - the winners are bigger. Risk the same small amount on every signal.\n"
-           "Every 30 min you get a short status when there is no new trade. /status any time, /stop to leave.\n"
-           "<i>Personal signals from backtested rules - not financial advice.</i>")
+           "• <b>TREND</b> (checked every 10 min): buy/sell at market, stop never more than $6, target <b>1:3</b>. "
+           "At +1R you get a message to move the stop to entry, so the trade can't lose.\n"
+           "• <b>SMC</b> (when the setup forms): a LIMIT order at the fair value gap, valid ~6 h, target <b>1:2</b>.\n\n"
+           "Backtest 2022-2026: ~3-4 signals a day. 20% hit the target, 28% closed near entry after the stop move, 52% lost "
+           "(never more than $6 per 0.01 lot). Risk the same small amount on every signal.\n"
+           "You only get messages when there is a trade: the signal, an update every 10 min while it is open, and how it closed. "
+           "/status any time for the market now, /stop to leave.\n"
+           "<i>Backtested rules, not financial advice. Demo accounts recommended.</i>")

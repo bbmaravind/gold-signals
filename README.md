@@ -5,22 +5,22 @@ joined it. It runs by itself on GitHub Actions with online prices (Twelve Data),
 
 ## What it sends
 
-| Signal | When | Order | Stop | Target | Backtest 2022-2026 (XM 1-min data) |
+| Signal | When | Order | Stop | Target | Backtest 2022-2026 |
 |---|---|---|---|---|---|
-| **TREND** | checked every 30 min (:00 / :30) | market, now | 1.5 x the 5-min range | **1:3** | ~2.4 a day, 27% won, +0.06R per trade |
-| **SMC** | whenever the setup forms | LIMIT at the fair value gap, valid ~6 h | below/above the sweep | **1:2** | ~3 a week, 37% won, +0.10R per trade |
+| **TREND** | checked every 10 min | market, now | 1.5 x the 5-min range, **max $6** | **1:3**, stop to entry at +1R | ~3.1 a day |
+| **SMC** | when the setup forms | LIMIT at the fair value gap, valid ~6 h | beyond the sweep, **max $6** | **1:2** | ~0.4 a day |
 
-- **TREND** needs a busy market (the last moves at least 8x the spread) and the 1-hour trend, 15-min trend and
-  5-min VWAP all pointing the same way. Not after 21:00 server time (~01:30 IST).
-- **SMC** needs the 4-hour trend (structure + EMA50 slope), a 15-min liquidity sweep against it and a fair value gap
-  back in the trend direction.
-- Every signal is followed: you get a message when a limit order fills, hits the target, hits the stop, closes after
-  24 h, or expires. Every 30 minutes without a new trade you get a one-line market status. A day summary follows the
-  last status of the day.
+- **TREND** needs a busy market (5-min range at least 8x the spread) and the 4-hour, 1-hour and 15-minute trends and the
+  5-minute VWAP all pointing the same way. At most 2 TREND trades open at once. Not after 21:00 server time.
+- **SMC** needs the 4-hour trend, a 15-minute liquidity sweep against it and a fair value gap back in the trend direction.
+- Together, 2022-2026 (Twelve Data-like prices: no volume, $0.32 spread): **~3.5 signals a day; 20% hit the target,
+  28% closed near entry after the stop was moved, 52% lost; never more than $6 lost per 0.01 lot; +0.07R a signal,
+  about +$22 a month at 0.01 lot; worst drop -$363; 2023 was a losing year.** Entering 5 minutes late cost about a
+  quarter of the profit; waiting for a better price (limit orders) turned it into a loss - enter at market.
+- Messages only when there is a trade: the signal, a "move stop" alert at +1R, an update every 10 minutes while a
+  trade is open, and how it closed. Nothing while there is no trade - send `/status` for the market now.
 
-**Read this:** about 2 of every 3 signals lose. The edge comes from winners being 2-3x the losers, and it was small
-(2023 was a losing year for TREND). Risk the same small amount on every signal. Backtests are not a promise.
-Personal use only - not financial advice.
+Backtests are not a promise. Not financial advice.
 
 ## Run it on GitHub (no PC needed) - recommended
 

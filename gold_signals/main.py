@@ -30,11 +30,12 @@ def fmt_signal(s):
         entry = f"<b>{side} LIMIT {_money(s['entry'])}</b>\nValid until: {ist_str(s['valid_until'])} (cancel it if not filled by then)"
     else:
         head = f"{ICON[s['side']]} <b>GOLD {side} - TREND</b> (market order now)"
-        entry = f"<b>{side} now at about {_money(s['entry'])}</b>"
+        entry = f"<b>{side} now at about {_money(s['entry'])}</b>\nEnter at market straight away - don't wait for a better price."
     return (f"{head}\n{entry}\n"
             f"Stop loss: <b>{_money(s['stop'])}</b>  (${dist:.2f} away)\n"
             f"Target: <b>{_money(s['target'])}</b>  (1:{s['rr']:g})\n"
-            f"Why: {s['reason']}\n"
+            + (f"Protect: when gold reaches <b>{_money(s['be_trigger'])}</b> move the stop to <b>{_money(s['be_price'])}</b> (you'll get a message)\n" if s.get("be_trigger") else "")
+            + f"Why: {s['reason']}\n"
             f"Risk: 0.01 lot loses ${dist:.2f} at the stop (lots = your $ risk / {dist * 100:.0f})\n"
             f"<i>Signal at {ist_str(s['time'])} - {s['id']}</i>")
 
@@ -46,6 +47,8 @@ def fmt_update(s, old):
         return f"📥 <b>Filled</b>: {tag} at {_money(s['entry'])} - stop {_money(s['stop'])}, target {_money(s['target'])}."
     if st == "target":
         return f"✅ <b>TARGET hit</b>: {tag}  <b>+{s['result_R']:.1f}R</b> ({ist_str(s['exit_time'])})"
+    if st == "breakeven":
+        return f"🟰 <b>Closed at the moved stop</b>: {tag}  <b>{s['result_R']:+.1f}R</b> (protected, {ist_str(s['exit_time'])})"
     if st == "stop":
         return f"❌ <b>STOP hit</b>: {tag}  <b>{s['result_R']:+.1f}R</b> ({ist_str(s['exit_time'])})"
     if st == "time":
@@ -57,16 +60,33 @@ def fmt_update(s, old):
     return None
 
 
+def fmt_be(s):
+    return (f"🛡️ <b>Move stop to {_money(s['be_price'])}</b>: GOLD {SIDE[s['side']]} TREND ({ist_str(s['time'])}) is +1R. "
+            f"The trade can no longer lose. Target stays {_money(s['target'])}.")
+
+
+def fmt_open(trades, price, now):
+    rows = [f"⏱️ <b>{ist_str(now)}</b> · GOLD {_money(price)}"]
+    for s in trades:
+        risk = abs(s["entry"] - s["stop"]) or 1.0; pl = (price - s["entry"]) * s["side"]
+        stop = s["be_price"] if s.get("be_time") else s["stop"]
+        rows.append(f"{SIDE[s['side']]} {s['kind']} from {_money(s['entry'])}: <b>{pl / risk:+.1f}R</b> (${pl:+.2f} per 0.01 lot) · "
+                    f"stop {_money(stop)} · target {_money(s['target'])}")
+    return "\n".join(rows)
+
+
 def fmt_status(d, st, waiting, now):
     rd = core.status(d)
     busy = f"BUSY ({rd['busy_x']:.0f}x the spread)" if rd["busy"] else f"QUIET ({rd['busy_x'] or 0:.1f}x, needs 8x)"
-    lines = [f"⚪ <b>{ist_str(now)}</b> · GOLD {_money(rd['price'])} · no new trade",
+    lines = [f"⚪ <b>{ist_str(now)}</b> · GOLD {_money(rd['price'])}",
              f"Market {busy} · 1h {rd['trend_1h']} · 15m {rd['trend_15m']} · 5m VWAP {rd['vwap_5m']} · 4h {rd['trend_4h']}"]
     need = []
     if not rd["busy"]:
         need.append("TREND waits for a busy market")
-    elif not (rd["trend_1h"] == rd["trend_15m"] and rd["trend_1h"] in ("UP", "DOWN") and rd["vwap_5m"] == {"UP": "BUY", "DOWN": "SELL"}[rd["trend_1h"]]):
-        need.append("TREND waits for 1h, 15m and VWAP to agree")
+    elif not (rd["trend_1h"] == rd["trend_15m"] == rd["trend_4h"] and rd["trend_1h"] in ("UP", "DOWN") and rd["vwap_5m"] == {"UP": "BUY", "DOWN": "SELL"}[rd["trend_1h"]]):
+        need.append("TREND waits for 4h, 1h, 15m and VWAP to agree")
+    else:
+        need.append("TREND: conditions met - checks every 10 min (stop must be under $6)")
     need.append("SMC waits for a sweep + fair value gap" if rd["trend_4h"] != "SIDEWAYS" else "SMC: 4h trend sideways - no SMC trades")
     lines.append(" · ".join(need))
     for s in waiting:
@@ -111,20 +131,15 @@ class Service:
         else:
             prev = pd.Timestamp(self.st["last_bar"])
             todo = [i for i in range(max(0, len(d) - max_catch_up), len(d)) if d.index[i] > prev]
-        sent, status_due, day_due = [], False, False
+        sent, update_due = [], False
         for i in todo:
             w = d.iloc[: i + 1]; b = w.index[-1]
             sent += self._candle(w, late_min=(len(d) - 1 - i))
-            if b.minute % 30 == 29 and b.dayofweek < 5:
-                status_due = True
-                day_due = day_due or (b.hour == 23 and b.minute == 29)
+            update_due = update_due or b.minute % 10 == 9
         self.st["last_bar"] = str(last)
-        if status_due and not any(m.startswith(("🟢", "🔴")) for m in sent):
-            waiting = [s for s in self.st["sent"].values() if s["state"] in ("waiting", "open")]
-            msg = fmt_status(d, self.st, waiting, last); self.bot.broadcast(msg); sent.append(msg)
-        if day_due:
-            day = [{**v, "time": _ts(v["time"])} for v in self.st["sent"].values() if v["time"][:10] == str(last.date())]
-            msg = fmt_day(day, last); self.bot.broadcast(msg); sent.append(msg)
+        opened = [s for s in self.st["sent"].values() if s["state"] == "open"]
+        if update_due and opened and not any(m.startswith(("🟢", "🔴", "⏱️")) for m in sent):
+            msg = fmt_open(opened, self._last_px, last); self.bot.broadcast(msg); sent.append(msg)
         self.save()
         return sent
 
@@ -155,8 +170,13 @@ class Service:
                     self.st["sent"][sid] = upd
                     if msg: self.bot.broadcast(msg); sent.append(msg)
                 continue
-            if now["state"] != old["state"]:
-                msg = fmt_update(now, old["state"]); self.st["sent"][sid] = _store(now)
+            if now.get("be_time") is not None and not old.get("be_time") and now["state"] in ("open", "breakeven", "target", "time"):
+                if now["state"] == "open" or now["be_time"] != now.get("exit_time"):
+                    msg = fmt_be({**now, **{k: old[k] for k in ("be_price", "target", "time") if k in old}, "time": _ts(old["time"])}); self.bot.broadcast(msg); sent.append(msg)
+            if now["state"] != old["state"] or (now.get("be_time") is not None) != bool(old.get("be_time")):
+                msg = fmt_update(now, old["state"]) if now["state"] != old["state"] else None
+                keep = {k: old[k] for k in ("entry", "stop", "target", "be_price", "be_trigger") if k in old} if old["order"] == "market" else {}
+                self.st["sent"][sid] = {**_store(now), **keep}            # keep the levels the subscribers were sent
                 if msg: self.bot.broadcast(msg); sent.append(msg)
         return sent
 
@@ -166,7 +186,7 @@ class Service:
 
 
 def _store(s):
-    return {k: (str(v) if k in ("time", "valid_until", "fill_time", "exit_time") and v is not None else v) for k, v in s.items()}
+    return {k: (str(v) if k in ("time", "valid_until", "fill_time", "exit_time", "be_time") and v is not None else v) for k, v in s.items()}
 
 
 def _ts(x):
