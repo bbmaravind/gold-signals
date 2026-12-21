@@ -5,49 +5,59 @@ joined it. It runs by itself on GitHub Actions with online prices (Twelve Data),
 
 ## What it sends
 
-| Signal | When | Order | Stop | Target | Backtest 2022-2026 |
-|---|---|---|---|---|---|
-| **TREND** | checked every 10 min | market, now | 1.5 x the 5-min range, **max $6** | **1:3**, stop to entry at +1R | ~3.1 a day |
-| **SMC** | when the setup forms | LIMIT at the fair value gap, valid ~6 h | beyond the sweep, **max $6** | **1:2** | ~0.4 a day |
+Two brains (the same rules as the Algo_Trade app) watch gold every minute and send step-by-step instructions:
 
-- **TREND** needs a busy market (5-min range at least 8x the spread) and the 4-hour, 1-hour and 15-minute trends and the
-  5-minute VWAP all pointing the same way. At most 2 TREND trades open at once. Not after 21:00 server time.
-- **SMC** needs the 4-hour trend, a 15-minute liquidity sweep against it and a fair value gap back in the trend direction.
-- Together, 2022-2026 (Twelve Data-like prices: no volume, $0.32 spread): **~3.5 signals a day; 20% hit the target,
-  28% closed near entry after the stop was moved, 52% lost; never more than $6 lost per 0.01 lot; +0.07R a signal,
-  about +$22 a month at 0.01 lot; worst drop -$363; 2023 was a losing year.** Entering 5 minutes late cost about a
-  quarter of the profit; waiting for a better price (limit orders) turned it into a loss - enter at market.
-- Messages only when there is a trade: the signal, a "move stop" alert at +1R, an update every 10 minutes while a
-  trade is open, and how it closed. Nothing while there is no trade - send `/status` for the market now.
+| Message | Meaning |
+|---|---|
+| 🟢 / 🔴 **BUY / SELL NOW** | enter at market, with the stop loss (never more than $4 away = $4 risk at 0.01 lot). No fixed target. |
+| 🛡️ **MOVE STOP** | the trade has been far in profit: move the stop to the given price - it can no longer lose |
+| ✅ / ❌ **CLOSE NOW** | the brain's signal ended (or 22:00 server time): close at market |
+| ❌ **STOP HIT** | the stop closed the trade (your broker does it on its own) |
+| ⏱️ **HOLD** | every 10 minutes while a trade is open |
+| ⚪ **WAIT** | every 30 minutes while there is no trade, with the reason (quiet market, no signal, inside yesterday's range) |
 
-Backtests are not a promise. Not financial advice.
+- **VWAP brain:** the 5-minute session VWAP steady signal; enters when it turns BUY/SELL in a busy market (5-min range
+  at least 8x the spread), never inside yesterday's value area. Exits when the signal ends.
+- **Brain v2:** 8 voters (3- and 10-min trend, 5-min structure, 3-min ADX, 1- and 3-min price action, 1-min RSI,
+  3-min volume); enters when 7 of 8 agree in a busy market, exits when 7 vote the other way.
+- Both: stop 1.5x the 5-min range, max $4; profit lock (stop to +$8 once +$20 at the $4-risk size); no new trades
+  from 21:00 server time (Brain v2 from 18:00); a brain never opens against the other brain's open trade.
+
+**Backtest 2022-2026 on this bot's own data** (Twelve Data-like: no tick volume, $0.32 spread), each trade risking $4:
+about **2.5 trades a day** (5.3 a day in the last 12 months), **about 1 trade in 5 wins** (losers about $4, winners
+often $20-50+), **+$3,424 over 5 years**, worst drop **$251**, **45 of 61 months up**, only about **1 trading day in 3
+ends up**, 2022 slightly down. At 0.01 lot every trade risks the stop distance (up to $4), so a $50 account can
+still be wiped out by a long losing streak - use a demo account. Backtests are not a promise. Not financial advice.
 
 ## Run it on GitHub (no PC needed) - recommended
 
-GitHub runs the bot every 5 minutes on its own servers. Gold prices come from **Twelve Data** (online), so MT5 and
+cron-job.org starts the bot on GitHub every 2 minutes (GitHub's own schedule ran only every few hours). Gold prices come from **Twelve Data** (online), so MT5 and
 your PC can be off.
 
 1. **Telegram bot**: in Telegram open **@BotFather** → `/newbot` → copy the token.
-2. **Twelve Data key**: sign up free at twelvedata.com → copy your API key (free plan: 800 calls a day; the bot uses
-   about 300 on a weekday).
+2. **Twelve Data key**: sign up free at twelvedata.com → copy your API key. The free plan allows 800 calls a day; the
+   bot uses one call per run (about 720 a day at every 2 minutes). The free plan is for personal use only - a paid
+   service needs one of Twelve Data's business plans.
 3. **Push this folder to GitHub** (see "Push to GitHub" below).
 4. On github.com open the repo → **Settings → Secrets and variables → Actions → New repository secret** and add:
    `TELEGRAM_BOT_TOKEN`, `TWELVEDATA_API_KEY`, `ACCESS_CODE` (any code you choose).
-5. **Actions** tab → *gold-signals* → **Run workflow** once to start it. After that it runs by itself.
+5. **Start it every 2 minutes from cron-job.org** (GitHub's own schedule ran only every few hours): a fine-grained
+   GitHub token with *Actions: Read and write* on this repo only, and a cron-job.org job every 2 minutes:
+   `POST https://api.github.com/repos/<you>/gold-signals/actions/workflows/signals.yml/dispatches`, headers
+   `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`,
+   body `{"ref":"main"}` - the answer must be 204.
 6. On each phone: open your bot in Telegram and send `/start YOURCODE`. Telegram bots cannot message a phone number -
-   each phone joins once this way. `/status` (answered at the next run, within ~5 min), `/stop` to leave.
+   each phone joins once this way. `/status` (answered at the next run, within ~2 min), `/stop` to leave.
 
 Good to know:
-- **Public or private repo.** Public repos get unlimited free Actions minutes (every 5 minutes works). Private repos get
-  2,000 free minutes a month - then switch the schedule in `.github/workflows/signals.yml` to every 30 minutes (the
-  line is there). Your tokens stay secret either way (they live in GitHub Secrets, not in the code).
-- **Delays.** GitHub can start a scheduled run late. A late signal says so and shows the price now - check it before
-  entering. SMC limit orders stay valid for hours, so they are barely affected.
-- **Memory.** Candles, joined phones and sent signals are kept in GitHub's Actions cache. If it is ever lost, phones
+- **Public repo** (unlimited free Actions minutes). A run every 2 minutes is far beyond a private repo's 2,000 free
+  minutes a month. Tokens stay secret either way (GitHub Secrets). GitHub Actions is meant for software projects - a
+  paid service should run on its own small server.
+- **Delays.** Runs can start late. An instruction always shows the price at that moment - check it before acting.
+- **Memory.** Candles, joined phones and open trades are kept in GitHub's Actions cache. If it is ever lost, phones
   simply send `/start CODE` again (or put chat ids in the `TELEGRAM_CHAT_IDS` secret so they never need to).
-- **Prices.** Twelve Data's gold price is close to XM's but not identical, and has no volume or spread. Tested on the
-  2022-2026 XM data without volume and with a fixed $0.32 spread: TREND +0.08R per trade, SMC +0.10R - the same edge.
-- GitHub stops scheduled workflows after 60 days without a commit to the repo - push any small change to keep it alive.
+- **Prices.** Twelve Data's gold price is close to XM's but not identical and has no tick volume; the brains were
+  tested on exactly that (see above).
 - Run it in one place only (GitHub **or** your PC), or both would answer the same Telegram messages.
 
 ## Run it on your PC instead (with MT5)

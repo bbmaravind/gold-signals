@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from gold_signals import core
-from gold_signals.main import Service, fmt_signal, fmt_status
+from gold_signals.main import Service
 from gold_signals.telegram import Bot
 
 
@@ -35,12 +35,12 @@ def test_signals_have_levels_and_no_future_peeking():
 
 
 def test_messages():
-    d = fake_bars(8000)
-    s = {"kind": "TREND", "side": 1, "time": d.index[-1], "order": "market", "entry": 2900.0, "stop": 2896.0,
-         "target": 2912.0, "rr": 3, "valid_until": None, "reason": "test", "id": "TREND-x-B"}
-    m = fmt_signal(s)
-    assert "BUY" in m and "2,896.00" in m and "2,912.00" in m and "1:3" in m
-    assert "GOLD" in fmt_status(d, {}, [], d.index[-1])
+    from gold_signals.main import fmt_enter, fmt_wait
+    tr = {"id": "B2-x-B", "brain": "B2", "side": 1, "signal_time": pd.Timestamp("2026-12-08 10:00"), "entry": 2900.0, "stop0": 2896.0}
+    m = fmt_enter(tr)
+    assert "BUY NOW" in m and "2,896.00" in m and "CLOSE" in m
+    mv = {"price": 2900.0, "busy": False, "swing_x": 5.0, "vwap_signal": "SELL", "inside_va": True, "va": (2890.0, 2910.0), "b2_buys": 3, "b2_sells": 2}
+    assert "WAIT" in fmt_wait(mv, pd.Timestamp("2026-12-08 10:29"))
 
 
 class FakeFeed:
@@ -54,37 +54,41 @@ class FakeBot:
 
 
 def test_service_replay(tmp_path):
-    d = fake_bars(12000); f, b = FakeFeed(d), FakeBot()
-    svc = Service(f, b, state_file=tmp_path / "state.json", bars=8000)
-    for k in range(8000, 9500):
+    d = fake_bars(16000); f, b = FakeFeed(d), FakeBot()
+    svc = Service(f, b, state_file=tmp_path / "state.json", bars=12000)
+    for k in range(12000, 13500, 2):
         f.i = k; svc.step()
-    assert not any(m.startswith("⚪") for m in b.out)      # no idle status: messages only about trades
+    assert any(m.startswith("⚪") for m in b.out)          # 30-minute WAIT status when there is no trade
     st = json.loads((tmp_path / "state.json").read_text())
-    assert st["last_bar"]
+    assert st["last_bar"] and st["status"]
     n = len(b.out); svc.step(); assert len(b.out) == n    # same candle twice -> nothing new
+    opens = [m for m in b.out if m.startswith(("🟢", "🔴"))]
+    if opens:                                              # every ENTER is followed by a way out (close / stop) or is still open
+        assert any(m.startswith(("✅", "❌", "⏱️")) for m in b.out)
 
 
-def test_bot_join_needs_code(tmp_path, monkeypatch):
-    monkeypatch.setenv("ACCESS_CODE", "gold123")
-    bot = Bot(token="x", store=tmp_path / "subs.json"); sent = []
-    msgs = [{"update_id": 1, "message": {"chat": {"id": 11}, "text": "/start"}},
-            {"update_id": 2, "message": {"chat": {"id": 22, "first_name": "Me"}, "text": "/start gold123"}}]
-    bot.call = lambda method, **p: {"result": msgs} if method == "getUpdates" else sent.append(p) or {"ok": True}
-    bot.poll()
-    assert list(bot.state["chats"]) == ["22"] and bot.state["offset"] == 3
+def test_brains_match_their_own_trades_on_a_shorter_window():
+    from gold_signals import brains
+    d = fake_bars(16000)
+    full = {t["id"]: t for t in brains.run_all(d)[0] if t["state"] == "closed"}
+    assert full, "expected trades on made-up candles"
+    last = list(full.values())[-1]
+    end = d.index.get_loc(last["exit_time"])
+    part = {t["id"]: t for t in brains.run_all(d.iloc[end - 11999:end + 1])[0]}
+    assert last["id"] in part and abs(part[last["id"]]["usd"] - last["usd"]) < 0.02
 
 
 def test_catch_up_same_as_every_minute(tmp_path):
-    d = fake_bars(12000)
+    d = fake_bars(15000)
     runs = {}
-    for every in (1, 7):
+    for every in (1, 3):
         f, b = FakeFeed(d), FakeBot()
-        svc = Service(f, b, state_file=tmp_path / f"s{every}.json", bars=8000)
-        for k in range(8000, 10000, every):
+        svc = Service(f, b, state_file=tmp_path / f"s{every}.json", bars=12000)
+        for k in range(12000, 13200, every):
             f.i = k; svc.step()
-        f.i = 10000; svc.step()
-        runs[every] = {k: v["state"] for k, v in svc.st["sent"].items()}
-    assert runs[1] == runs[7]
+        f.i = 13200; svc.step()
+        runs[every] = sorted(m.splitlines()[0] for m in b.out if m.startswith(("🟢", "🔴", "🛡️", "✅", "❌")))
+    assert runs[1] == runs[3]
 
 
 def test_twelvedata_feed(tmp_path, monkeypatch):
@@ -107,3 +111,13 @@ def test_twelvedata_feed(tmp_path, monkeypatch):
     utc = idx[-2]; srv = d.index[-1]
     assert abs((srv - utc).total_seconds() / 3600) in (2, 3)  # server = New York + 7h = UTC + 2/3h
     d2 = f.bars(60000); assert "start_date" in calls[-1] and len(d2) == 2999
+
+
+def test_bot_join_needs_code(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACCESS_CODE", "gold123")
+    bot = Bot(token="x", store=tmp_path / "subs.json"); sent = []
+    msgs = [{"update_id": 1, "message": {"chat": {"id": 11}, "text": "/start"}},
+            {"update_id": 2, "message": {"chat": {"id": 22, "first_name": "Me"}, "text": "/start gold123"}}]
+    bot.call = lambda method, **p: {"result": msgs} if method == "getUpdates" else sent.append(p) or {"ok": True}
+    bot.poll()
+    assert list(bot.state["chats"]) == ["22"] and bot.state["offset"] == 3

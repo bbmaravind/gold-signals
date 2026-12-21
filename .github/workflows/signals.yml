@@ -4,11 +4,8 @@ name: gold-signals
 # Secrets (repo Settings > Secrets and variables > Actions): TELEGRAM_BOT_TOKEN, TWELVEDATA_API_KEY, ACCESS_CODE,
 # optional TELEGRAM_CHAT_IDS. GitHub may start a run late (often a few minutes, sometimes more).
 on:
-  schedule:
-    # PUBLIC repo (free unlimited minutes): every 5 minutes, Sunday-Friday (UTC).
-    - cron: "2-59/5 * * * 0-5"
-    # PRIVATE repo (2,000 free minutes a month): delete the line above and use this one (every 30 minutes):
-    # - cron: "2,32 * * * 0-5"
+  # Started every 2 minutes from outside by cron-job.org (GitHub's own schedule ran only every few hours).
+  # A GitHub schedule here would also use Twelve Data calls (free key: 800 a day), so there is none.
   workflow_dispatch:
 
 concurrency:
