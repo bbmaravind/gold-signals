@@ -1,4 +1,4 @@
-"""Gold Signals service - the VWAP brain and Brain v2 as step-by-step instructions for subscribers.
+"""Gold Signals service - the VWAP brain as step-by-step instructions for subscribers (Brain v2 removed 22 Dec 2026).
 
 Each run (every 2 minutes on cron-job.org -> GitHub Actions, or every 10 s on a PC) it processes every new closed
 1-minute candle and sends a clear verdict:
@@ -7,9 +7,9 @@ Each run (every 2 minutes on cron-job.org -> GitHub Actions, or every 10 s on a 
   CLOSE NOW  the brain's signal ended (or the 22:00 server-time session end): close at market
   STOP HIT   the stop closed it (your broker does this on its own)
   HOLD       every 10 minutes while a trade is open: where it stands
-  WAIT       every 30 minutes while there is no trade: why (quiet market, no signal, inside yesterday's range ...)
-A brain's new trade is skipped if the other brain holds the opposite trade, so subscribers never get
-"buy" and "sell" at the same time.
+  WAIT       every 30 minutes while there is no trade: why (quiet market, no signal ...)
+A new trade is skipped if another brain holds the opposite trade (only one brain now), so subscribers never get
+"buy" and "sell" at the same time. An open trade of a brain that was removed gets one CLOSE NOW message.
 Run:  python -m gold_signals.main          (PC, runs forever)
       python -m gold_signals.main --once   (GitHub Actions: process what is new and exit)"""
 import json
@@ -25,8 +25,7 @@ from .timeutil import ist_str
 
 SIDE = {1: "BUY", -1: "SELL"}
 ICON = {1: "🟢", -1: "🔴"}
-WHY = {"VWAP": "VWAP brain: the 5-min VWAP signal turned in a busy market, outside yesterday's value area",
-       "B2": "Brain v2: at least 7 of its 8 voters (trend, structure, ADX, price action, RSI, volume) agree, busy market"}
+WHY = {"VWAP": "VWAP brain: the 5-min VWAP signal turned in a busy market"}
 WINDOW = 12000                       # 1-minute candles each run reads (the VWAP brain needs yesterday + today)
 
 
@@ -34,8 +33,12 @@ def _money(x):
     return f"{x:,.2f}"
 
 
+REMOVED = {"B2": "Brain v2"}           # brains no longer sending signals (their open trades get one CLOSE NOW)
+
+
 def _name(t):
-    return brains.BRAINS[t["brain"]]["name"]
+    b = brains.BRAINS.get(t["brain"])
+    return b["name"] if b else REMOVED.get(t["brain"], t["brain"])
 
 
 def _tag(t):
@@ -59,7 +62,9 @@ def fmt_lock(t):
 
 def fmt_close_now(t, price):
     pl = (price - t["entry"]) * t["side"]
-    return (f"{'✅' if pl > 0 else '❌'} <b>CLOSE NOW</b> - the {_tag(t)}: {'the session ends (22:00 server time)' if t.get('why') == 'close hour' else 'its signal ended'}. "
+    reason = {"close hour": "the session ends (22:00 server time)",
+              "brain removed": f"{_name(t)} signals have stopped - close this trade"}.get(t.get("why"), "its signal ended")
+    return (f"{'✅' if pl > 0 else '❌'} <b>CLOSE NOW</b> - the {_tag(t)}: {reason}. "
             f"Gold about {_money(price)} -> <b>{pl:+.2f} $ per 0.01 lot</b> (entry {_money(t['entry'])}).")
 
 
@@ -87,11 +92,8 @@ def fmt_wait(mv, now):
         why.append("no VWAP signal")
     else:
         why.append(f"VWAP signal {mv['vwap_signal']} (enters only when it turns, in a busy market)")
-    if mv["inside_va"] and mv["va"]:
-        why.append(f"inside yesterday's value area {mv['va'][0]:,.0f}-{mv['va'][1]:,.0f}")
-    why.append(f"Brain v2 votes {mv['b2_buys']} BUY / {mv['b2_sells']} SELL (needs 7)")
     lines.append(" · ".join(why))
-    lines.append("Next check in 30 min - an ENTER message comes as soon as a brain signals.")
+    lines.append("Next check in 30 min - an ENTER message comes as soon as the brain signals.")
     return "\n".join(lines)
 
 
@@ -151,6 +153,10 @@ class Service:
         for tid, old in list(book.items()):
             if old["state"] != "open":
                 continue
+            if old["brain"] not in brains.BRAINS:                      # its brain was removed: tell subscribers to close it
+                old.update(state="closed", why="brain removed", close_sent=True, exit=price, exit_time=str(last))
+                self._send(fmt_close_now(old, price), sent)
+                continue
             t = now.get(tid)
             if t is None:
                 continue
@@ -197,7 +203,7 @@ def main():
     if not bot.token:
         raise SystemExit("Set TELEGRAM_BOT_TOKEN first (see README.md)")
     svc = Service(feed, bot)
-    print(f"Gold Signals (VWAP brain + Brain v2) on {sym} ({type(feed).__name__}). Subscribers: {len(bot.state['chats'])}.")
+    print(f"Gold Signals (VWAP brain) on {sym} ({type(feed).__name__}). Subscribers: {len(bot.state['chats'])}.")
     while True:
         try:
             for m in svc.step():

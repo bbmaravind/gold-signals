@@ -5,7 +5,7 @@ joined it. It runs by itself on GitHub Actions with online prices (Twelve Data),
 
 ## What it sends
 
-Two brains (the same rules as the Algo_Trade app) watch gold every minute and send step-by-step instructions:
+The VWAP brain (the same rules as the Algo_Trade app) watches gold every minute and sends step-by-step instructions:
 
 | Message | Meaning |
 |---|---|
@@ -14,20 +14,19 @@ Two brains (the same rules as the Algo_Trade app) watch gold every minute and se
 | ✅ / ❌ **CLOSE NOW** | the brain's signal ended (or 22:00 server time): close at market |
 | ❌ **STOP HIT** | the stop closed the trade (your broker does it on its own) |
 | ⏱️ **HOLD** | every 10 minutes while a trade is open |
-| ⚪ **WAIT** | every 30 minutes while there is no trade, with the reason (quiet market, no signal, inside yesterday's range) |
+| ⚪ **WAIT** | every 30 minutes while there is no trade, with the reason (quiet market, no signal) |
 
 - **VWAP brain:** the 5-minute session VWAP steady signal; enters when it turns BUY/SELL in a busy market (5-min range
-  at least 8x the spread), never inside yesterday's value area. Exits when the signal ends.
-- **Brain v2:** 8 voters (3- and 10-min trend, 5-min structure, 3-min ADX, 1- and 3-min price action, 1-min RSI,
-  3-min volume); enters when 7 of 8 agree in a busy market, exits when 7 vote the other way.
-- Both: stop 1.5x the 5-min range, max $4; profit lock (stop to +$8 once +$20 at the $4-risk size); no new trades
-  from 21:00 server time (Brain v2 from 18:00); a brain never opens against the other brain's open trade.
+  at least 8x the spread). No value-area or volume filter (more signals). Exits when the signal ends.
+- Stop 1.5x the 5-min range, max $4; profit lock (stop to +$8 once +$20 at the $4-risk size); no new trades from 21:00
+  server time; waits 10 minutes after a losing trade.
+- Brain v2 was removed on 22 Dec 2026 (an open Brain v2 trade gets one CLOSE NOW message).
 
-**Backtest 2022-2026 on this bot's own data** (Twelve Data-like: no tick volume, $0.32 spread), each trade risking $4:
-about **2.5 trades a day** (5.3 a day in the last 12 months), **about 1 trade in 5 wins** (losers about $4, winners
-often $20-50+), **+$3,424 over 5 years**, worst drop **$251**, **45 of 61 months up**, only about **1 trading day in 3
-ends up**, 2022 slightly down. At 0.01 lot every trade risks the stop distance (up to $4), so a $50 account can
-still be wiped out by a long losing streak - use a demo account. Backtests are not a promise. Not financial advice.
+**Backtest Jan 2022 - Dec 2026 on this bot's own data** (Twelve Data-like: no tick volume, $0.32 spread), each trade
+risking $4: about **2.6 trades a day** (5.8 a day in the last 12 months), **about 1 trade in 5 wins** (losers about $4,
+winners often $20-50+), **+$1,092 over 5 years**, worst drop **$719**, **37 of 60 months up**. By year: 2022 +$75,
+2023 -$13, 2024 +$357, 2025 +$1, 2026 +$673. At 0.01 lot every trade risks the stop distance (up to $4), so a small
+account can be wiped out by a long losing streak - use a demo account. Backtests are not a promise. Not financial advice.
 
 ## Run it on GitHub (no PC needed) - recommended
 

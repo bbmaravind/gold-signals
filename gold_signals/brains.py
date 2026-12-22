@@ -1,14 +1,14 @@
-"""The two brains as a signal service. Each brain runs its own trades, one at a time, with the same rules as the
-app and its 5-year backtest:
+"""The VWAP brain as a signal service. It runs its own trades, one at a time, with the same rules as the app and its
+5-year backtest:
   - entry at the next minute's price when the brain signals (no new trades from 21:00 server time),
   - safety stop 1.5 x the 5-minute range, never more than $4 of price (= $4 at 0.01 lot),
   - PROFIT LOCK: once the trade has been +$20 (at the $4-risk size), the stop moves to keep +$8,
   - EXIT when the brain's signal ends (close at the next minute), at the stop, or at 22:00 server time,
-  - after a losing trade it waits (VWAP brain 10 min, Brain v2 3 min).
-VWAP brain: 5-min session VWAP steady signal, busy market, no trades inside yesterday's value area.
-Brain v2: 8 voters (trend, structure, ADX, price action, RSI, volume) - 7 of 8 must agree.
-5-year test on the online feed (no tick volume, $0.32 spread), $4 risk a trade: VWAP +$1,330, Brain v2 +$2,085,
-together +$3,415, about 2.5 trades a day (5.3 a day in the last 12 months), ~22% of trades win, worst drop $283."""
+  - after a losing trade it waits 10 min.
+VWAP brain: 5-min session VWAP steady signal, busy market. No value-area or volume filter (more signals).
+5-year test on the online feed (no tick volume, $0.32 spread), $4 risk a trade, Jan 2022 - Dec 2026: +$1,092,
+about 2.6 trades a day (5.8 a day in the last 12 months), ~21% of trades win, 37 of 60 months up, worst drop $719.
+By year: 2022 +$75, 2023 -$13, 2024 +$357, 2025 +$1, 2026 +$673. (Brain v2 was removed on 22 Dec 2026.)"""
 import numpy as np
 import pandas as pd
 
@@ -16,9 +16,8 @@ from .brains_src import strategies as ST
 
 RISK_USD = 4.0
 BRAINS = {
-    "VWAP": dict(fn=ST.vwap_brain, params=dict(ST.STRATEGIES["FX_VWAP5"]["params"], skip_va=1, need_cvd=0, need_partner=0), cool=10,
+    "VWAP": dict(fn=ST.vwap_brain, params=dict(ST.STRATEGIES["FX_VWAP5"]["params"], skip_va=0, need_cvd=0, need_partner=0), cool=10,
                  name="VWAP brain"),
-    "B2": dict(fn=ST.brain2, params=dict(ST.STRATEGIES["FX_BRAIN2"]["params"]), cool=3, name="Brain v2"),
 }
 LOCK_AT, LOCK_TO, NO_NEW_FROM, CLOSE_AT, MAX_STOP = 20.0, 8.0, 21, 22, 4.0
 
@@ -92,12 +91,11 @@ def run_all(d):
 
 
 def market_view(d, frames):
-    """What each brain sees on the last closed candle, for the WAIT status."""
-    v = frames["VWAP"].iloc[-1]; b = frames["B2"].iloc[-1]
+    """What the VWAP brain sees on the last closed candle, for the WAIT status."""
+    v = frames["VWAP"].iloc[-1]
     sx = float(v.get("swing_x", np.nan)); side = int(v.get("vwap_side", 0))
     lo, hi = v.get("va_lo", np.nan), v.get("va_hi", np.nan); c = float(v["close"])
     inside = bool(np.isfinite(lo) and lo <= c <= hi)
     return dict(price=round(c, 2), swing_x=round(sx, 1) if np.isfinite(sx) else None, busy=bool(np.isfinite(sx) and sx >= 8),
                 vwap_signal={1: "BUY", -1: "SELL"}.get(side, "WAIT"), vwap=round(float(v["vwap"]), 2) if np.isfinite(v.get("vwap", np.nan)) else None,
-                va=(round(float(lo), 2), round(float(hi), 2)) if np.isfinite(lo) else None, inside_va=inside,
-                b2_buys=int(b.get("buys", 0)), b2_sells=int(b.get("sells", 0)))
+                va=(round(float(lo), 2), round(float(hi), 2)) if np.isfinite(lo) else None, inside_va=inside)

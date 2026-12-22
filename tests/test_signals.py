@@ -36,11 +36,32 @@ def test_signals_have_levels_and_no_future_peeking():
 
 def test_messages():
     from gold_signals.main import fmt_enter, fmt_wait
-    tr = {"id": "B2-x-B", "brain": "B2", "side": 1, "signal_time": pd.Timestamp("2026-12-08 10:00"), "entry": 2900.0, "stop0": 2896.0}
+    tr = {"id": "VWAP-x-B", "brain": "VWAP", "side": 1, "signal_time": pd.Timestamp("2026-12-08 10:00"), "entry": 2900.0, "stop0": 2896.0}
     m = fmt_enter(tr)
     assert "BUY NOW" in m and "2,896.00" in m and "CLOSE" in m
-    mv = {"price": 2900.0, "busy": False, "swing_x": 5.0, "vwap_signal": "SELL", "inside_va": True, "va": (2890.0, 2910.0), "b2_buys": 3, "b2_sells": 2}
-    assert "WAIT" in fmt_wait(mv, pd.Timestamp("2026-12-08 10:29"))
+    mv = {"price": 2900.0, "busy": False, "swing_x": 5.0, "vwap_signal": "SELL", "inside_va": True, "va": (2890.0, 2910.0)}
+    w = fmt_wait(mv, pd.Timestamp("2026-12-08 10:29"))
+    assert "WAIT" in w and "Brain v2" not in w and "value area" not in w
+
+
+def test_only_vwap_without_filters():
+    from gold_signals import brains
+    assert list(brains.BRAINS) == ["VWAP"]
+    p = brains.BRAINS["VWAP"]["params"]
+    assert p["skip_va"] == 0 and p["need_cvd"] == 0 and p["need_partner"] == 0
+
+
+def test_open_brain2_trade_gets_close_now(tmp_path):
+    import json
+    d = fake_bars(13000)
+    st = {"trades": {"B2-old-S": {"id": "B2-old-S", "brain": "B2", "side": -1, "signal_time": str(d.index[-50]), "entry": 2900.0,
+                                  "stop0": 2904.0, "state": "open"}}, "last_bar": str(d.index[-2]), "started": str(d.index[-100]), "status": ""}
+    (tmp_path / "state.json").write_text(json.dumps(st))
+    f, b = FakeFeed(d), FakeBot(); f.i = len(d)
+    out = Service(f, b, state_file=tmp_path / "state.json", bars=12000).step()
+    msg = [m for m in out if "CLOSE NOW" in m and "Brain v2" in m]
+    assert len(msg) == 1 and "signals have stopped" in msg[0]
+    assert json.loads((tmp_path / "state.json").read_text())["trades"]["B2-old-S"]["state"] == "closed"
 
 
 class FakeFeed:
