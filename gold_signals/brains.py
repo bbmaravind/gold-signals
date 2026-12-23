@@ -8,7 +8,14 @@
 VWAP brain: 5-min session VWAP steady signal, busy market. No value-area or volume filter (more signals).
 5-year test on the online feed (no tick volume, $0.32 spread), $4 risk a trade, Jan 2022 - Dec 2026: +$1,092,
 about 2.6 trades a day (5.8 a day in the last 12 months), ~21% of trades win, 37 of 60 months up, worst drop $719.
-By year: 2022 +$75, 2023 -$13, 2024 +$357, 2025 +$1, 2026 +$673. (Brain v2 was removed on 22 Dec 2026.)"""
+By year: 2022 +$75, 2023 -$13, 2024 +$357, 2025 +$1, 2026 +$673. (Brain v2 was removed on 22 Dec 2026.)
+TREND CHECK (on since 23 Dec 2026, TREND_CHECK=0 in the environment turns it off): a signal is only sent when the 1-hour,
+15-minute AND 5-minute trends all point its way (EMA20 above EMA50 for a BUY, below for a SELL; finished candles only).
+5-year test of the VWAP brain (XM data): 1,176 of 3,675 trades kept (1.6 a day instead of 5.9 in the last 12 months),
+24% won instead of 21%, $1.26 a trade instead of $0.56, worst drop -$175 instead of -$263, 39 of 60 months up instead of
+36; total +$1,479 instead of +$2,047 (fewer trades). Every year positive: +102, +24, +134, +473, +746."""
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -20,13 +27,35 @@ BRAINS = {
                  name="VWAP brain"),
 }
 LOCK_AT, LOCK_TO, NO_NEW_FROM, CLOSE_AT, MAX_STOP = 20.0, 8.0, 21, 22, 4.0
+TREND_TFS = (("1h", "60min"), ("15m", "15min"), ("5m", "5min"))
+
+
+def trend_check_on():
+    return (os.environ.get("TREND_CHECK", "1") or "1").strip() not in ("0", "off", "no", "false")
+
+
+def trends(d):
+    """For every 1-min candle: the 1h / 15m / 5m trend (+1 up, -1 down, 0 flat) from FINISHED candles only
+    (EMA20 vs EMA50 of the closes). A 1-min candle stamped hh:mm belongs to the bar ending at its close, so nothing
+    from the future is used. Returns a DataFrame with columns 1h, 15m, 5m."""
+    c = d["close"].astype(float)
+    out = {}
+    for lab, tf in TREND_TFS:
+        x = c.resample(tf, label="right", closed="right").last().dropna()
+        e20 = x.ewm(span=20, adjust=False).mean(); e50 = x.ewm(span=50, adjust=False).mean()
+        out[lab] = np.sign(e20 - e50).reindex(d.index, method="ffill").fillna(0).astype(int)
+    return pd.DataFrame(out, index=d.index)
+
+
+def trend_ok(tr, i, side):
+    return bool(all(tr.iloc[i][lab] == side for lab, _ in TREND_TFS))
 
 
 def atr5(d):
     return ST._closed(ST._atr(ST._rs(d, 5)), 5, d.index).values
 
 
-def run_brain(d, key, a5=None):
+def run_brain(d, key, a5=None, tr=None):
     """All trades of one brain on these candles (server time, closed 1-min candles; spread in points).
     Returns (trades, frame). A trade dict: id, brain, side, signal_time, entry_time, entry, stop0, stop, lots, lock_time,
     lock_stop, exit_time, exit, why ('stop' / 'locked stop' / 'signal' / 'close hour'), usd (at the $4-risk size), R,
@@ -35,11 +64,16 @@ def run_brain(d, key, a5=None):
     O, H, L, C = (d[c].values.astype(float) for c in ("open", "high", "low", "close")); SP = d["spread"].values.astype(float) * 0.01
     hrs = d.index.hour.values; n = len(d); idx = d.index
     a5 = atr5(d) if a5 is None else a5
+    if trend_check_on():
+        tr = trends(d) if tr is None else tr
+        agree = np.all(tr.values == 1, axis=1).astype(int) - np.all(tr.values == -1, axis=1).astype(int)
+    else:
+        agree = None
     E = f["entry"].values.astype(int); XL = f["exit_long"].values.astype(bool); XS = f["exit_short"].values.astype(bool)
     out, i = [], 0
     while i < n:
         s = E[i]
-        if s == 0 or not np.isfinite(a5[i]) or hrs[i] >= NO_NEW_FROM:
+        if s == 0 or not np.isfinite(a5[i]) or hrs[i] >= NO_NEW_FROM or (agree is not None and agree[i] != s):
             i += 1; continue
         dist = min(1.5 * a5[i], MAX_STOP)
         lots = max(0.01, np.floor(RISK_USD / (dist * 100) / 0.01 + 1e-9) * 0.01); per = 100 * lots
@@ -82,10 +116,11 @@ def run_brain(d, key, a5=None):
 
 
 def run_all(d):
-    a5 = atr5(d)
+    a5 = atr5(d); tr_ = trends(d)
     trades, frames = [], {}
     for key in BRAINS:
-        tr, f = run_brain(d, key, a5); trades += tr; frames[key] = f
+        tr, f = run_brain(d, key, a5, tr_); trades += tr; frames[key] = f
+        frames[key] = f.assign(**{f"trend_{c}": tr_[c].values for c in tr_.columns})
     trades.sort(key=lambda t: t["signal_time"])
     return trades, frames
 
@@ -96,6 +131,7 @@ def market_view(d, frames):
     sx = float(v.get("swing_x", np.nan)); side = int(v.get("vwap_side", 0))
     lo, hi = v.get("va_lo", np.nan), v.get("va_hi", np.nan); c = float(v["close"])
     inside = bool(np.isfinite(lo) and lo <= c <= hi)
-    return dict(price=round(c, 2), swing_x=round(sx, 1) if np.isfinite(sx) else None, busy=bool(np.isfinite(sx) and sx >= 8),
+    tr = {lab: int(v.get(f"trend_{lab}", 0)) for lab, _ in TREND_TFS}
+    return dict(trend=tr, trend_check=trend_check_on(), price=round(c, 2), swing_x=round(sx, 1) if np.isfinite(sx) else None, busy=bool(np.isfinite(sx) and sx >= 8),
                 vwap_signal={1: "BUY", -1: "SELL"}.get(side, "WAIT"), vwap=round(float(v["vwap"]), 2) if np.isfinite(v.get("vwap", np.nan)) else None,
                 va=(round(float(lo), 2), round(float(hi), 2)) if np.isfinite(lo) else None, inside_va=inside)

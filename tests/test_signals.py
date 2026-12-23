@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from gold_signals import core
+from gold_signals import brains, core
 from gold_signals.main import Service
 from gold_signals.telegram import Bot
 
@@ -90,10 +90,12 @@ def test_service_replay(tmp_path):
 
 def test_brains_match_their_own_trades_on_a_shorter_window():
     from gold_signals import brains
-    d = fake_bars(16000)
+    d = fake_bars(30000)
     full = {t["id"]: t for t in brains.run_all(d)[0] if t["state"] == "closed"}
     assert full, "expected trades on made-up candles"
-    last = list(full.values())[-1]
+    late = [t for t in full.values() if d.index.get_loc(t["exit_time"]) >= 11999]   # needs a full 12,000-candle window before it
+    assert late, "expected a trade late enough in the made-up candles"
+    last = late[-1]
     end = d.index.get_loc(last["exit_time"])
     part = {t["id"]: t for t in brains.run_all(d.iloc[end - 11999:end + 1])[0]}
     assert last["id"] in part and abs(part[last["id"]]["usd"] - last["usd"]) < 0.02
@@ -142,3 +144,32 @@ def test_bot_join_needs_code(tmp_path, monkeypatch):
     bot.call = lambda method, **p: {"result": msgs} if method == "getUpdates" else sent.append(p) or {"ok": True}
     bot.poll()
     assert list(bot.state["chats"]) == ["22"] and bot.state["offset"] == 3
+
+
+def test_trend_check_uses_finished_candles_only():
+    d = fake_bars(6000, seed=4)
+    full = brains.trends(d)
+    part = brains.trends(d.iloc[:4000])
+    assert (full.iloc[3000:4000].values == part.iloc[3000:4000].values).all()   # later candles never change earlier trends
+    assert set(full.columns) == {"1h", "15m", "5m"}
+
+
+def test_trend_check_keeps_only_trades_with_all_three_trends(monkeypatch):
+    d = fake_bars(20000, seed=2)
+    monkeypatch.setenv("TREND_CHECK", "0")
+    every, _ = brains.run_brain(d, "VWAP")
+    monkeypatch.setenv("TREND_CHECK", "1")
+    kept, _ = brains.run_brain(d, "VWAP")
+    tr = brains.trends(d)
+    assert every and len(kept) < len(every)
+    for t in kept:
+        row = tr.loc[pd.Timestamp(t["signal_time"])]
+        assert all(row[c] == t["side"] for c in ("1h", "15m", "5m")), (t["id"], row.to_dict())
+
+
+def test_wait_message_shows_the_trends():
+    from gold_signals.main import fmt_wait
+    mv = dict(price=2900.0, swing_x=9.0, busy=True, vwap_signal="BUY", vwap=2899.0, va=None, inside_va=False,
+              trend={"1h": -1, "15m": 1, "5m": 1}, trend_check=True)
+    w = fmt_wait(mv, pd.Timestamp("2026-12-23 10:00"))
+    assert "1h down" in w and "all agree" in w

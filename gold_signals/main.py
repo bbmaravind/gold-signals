@@ -51,7 +51,7 @@ def fmt_enter(t):
             f"{SIDE[s]} at market, about <b>{_money(t['entry'])}</b>\n"
             f"Stop loss: <b>{_money(t['stop0'])}</b>  (${dist:.2f} away = ${dist:.2f} risk at 0.01 lot)\n"
             f"No fixed target - <b>hold until we send CLOSE</b>. We tell you when to move the stop to lock profit.\n"
-            f"Why: {WHY[t['brain']]}\n"
+            f"Why: {WHY[t['brain']]}{', and the 1h, 15m and 5m trends all agree' if brains.trend_check_on() else ''}\n"
             f"<i>{ist_str(_ts(t['signal_time']))} · {t['id']}</i>")
 
 
@@ -92,6 +92,11 @@ def fmt_wait(mv, now):
         why.append("no VWAP signal")
     else:
         why.append(f"VWAP signal {mv['vwap_signal']} (enters only when it turns, in a busy market)")
+    if mv.get("trend_check") and mv.get("trend"):
+        arrow = {1: "up", -1: "down", 0: "flat"}
+        tl = ", ".join(f"{k} {arrow[v]}" for k, v in mv["trend"].items())
+        vals = set(mv["trend"].values())
+        why.append(f"trend {tl}" + (" - all agree" if len(vals) == 1 and 0 not in vals else " - signals only when 1h, 15m and 5m all agree"))
     lines.append(" · ".join(why))
     lines.append("Next check in 30 min - an ENTER message comes as soon as the brain signals.")
     return "\n".join(lines)
