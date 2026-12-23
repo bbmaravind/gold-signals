@@ -52,10 +52,10 @@ class TwelveDataFeed:
     """Gold 1-minute prices from Twelve Data (https://twelvedata.com, free key: 8 calls a minute, 800 a day).
     No MT5 needed, so it runs anywhere (GitHub Actions). Candles are kept in data/bars.pkl and only the new ones are
     downloaded each run. Twelve Data has no tick volume or spread: the VWAP is time-weighted and the spread is a fixed
-    $0.32 (XM's typical gold spread) - tested on 2022-2026 with the same rules, the results held (see README)."""
+    $0.55 (XM's typical gold spread in 2026; it was $0.32 before 23 Dec 2026) - tested on 2022-2026 with the same rules, the results held (see README)."""
     URL = "https://api.twelvedata.com/time_series"
 
-    def __init__(self, key=None, symbol=None, cache=None, spread_points=32):
+    def __init__(self, key=None, symbol=None, cache=None, spread_points=55):
         self.key = key or config.get("TWELVEDATA_API_KEY")
         self.symbol = symbol or config.get("TD_SYMBOL", "XAU/USD")
         self.cache = cache or (config.DATA / "bars.pkl")

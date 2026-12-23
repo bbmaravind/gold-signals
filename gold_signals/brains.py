@@ -28,6 +28,10 @@ BRAINS = {
 }
 LOCK_AT, LOCK_TO, NO_NEW_FROM, CLOSE_AT, MAX_STOP = 20.0, 8.0, 21, 22, 4.0
 TREND_TFS = (("1h", "60min"), ("15m", "15min"), ("5m", "5min"))
+# Our price feed (Twelve Data) and the subscribers' broker (XM) differ by a few cents, so XM can hit a stop that our prices
+# just miss - then the bot kept sending HOLD for a trade that was already closed. The stop now counts as hit when our
+# price comes within STOP_BUFFER dollars of it (the trade is recorded as closed at the stop price).
+STOP_BUFFER = float(os.environ.get("STOP_BUFFER", "0.20") or 0.20)
 
 
 def trend_check_on():
@@ -88,7 +92,7 @@ def run_brain(d, key, a5=None, tr=None):
         t.update(entry_time=idx[k], entry=round(ent, 2), stop0=round(stp, 2))
         while m < n:
             lo = L[m] if s > 0 else L[m] + SP[m]; hi = H[m] if s > 0 else H[m] + SP[m]
-            if (s > 0 and lo <= stp) or (s < 0 and hi >= stp):
+            if (s > 0 and lo <= stp + STOP_BUFFER) or (s < 0 and hi >= stp - STOP_BUFFER):
                 x = stp; t["why"] = "locked stop" if t["lock_time"] is not None else "stop"; break
             if hrs[m] >= CLOSE_AT and m > k:
                 x = C[m] + (0.0 if s > 0 else SP[m]); t["why"] = "close hour"; break

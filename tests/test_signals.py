@@ -130,7 +130,7 @@ def test_twelvedata_feed(tmp_path, monkeypatch):
         return fake
     f._get = get
     d = f.bars(60000)
-    assert len(d) == 2999 and d.spread.iloc[0] == 32           # forming candle dropped
+    assert len(d) == 2999 and d.spread.iloc[0] == 55           # forming candle dropped
     utc = idx[-2]; srv = d.index[-1]
     assert abs((srv - utc).total_seconds() / 3600) in (2, 3)  # server = New York + 7h = UTC + 2/3h
     d2 = f.bars(60000); assert "start_date" in calls[-1] and len(d2) == 2999
@@ -173,3 +173,34 @@ def test_wait_message_shows_the_trends():
               trend={"1h": -1, "15m": 1, "5m": 1}, trend_check=True)
     w = fmt_wait(mv, pd.Timestamp("2026-12-23 10:00"))
     assert "1h down" in w and "all agree" in w
+
+
+def test_stop_counts_when_price_comes_within_the_buffer(monkeypatch):
+    monkeypatch.setenv("TREND_CHECK", "0")
+    d = fake_bars(3000, seed=7)
+    def one_buy(dd, p):
+        f = pd.DataFrame(index=dd.index); f["entry"] = 0; f["exit_long"] = False; f["exit_short"] = False
+        f.iloc[2000, 0] = 1; f["close"] = dd["close"]; f["vwap"] = dd["close"]
+        return f
+    monkeypatch.setitem(brains.BRAINS, "VWAP", dict(brains.BRAINS["VWAP"], fn=one_buy))
+    d.loc[d.index[2001]:, "low"] = d["low"].iloc[2001:].clip(lower=d["close"].iloc[2001] - 0.01)   # nothing near the stop yet
+    d.loc[d.index[2001]:, "high"] = d[["high", "low"]].iloc[2001:].max(axis=1)
+    t0 = brains.run_brain(d, "VWAP")[0][0]
+    stop = t0["stop0"]
+    d2 = d.copy(); d2.loc[d2.index[2050], "low"] = stop + brains.STOP_BUFFER / 2         # XM would be at the stop, our feed 10 cents above
+    t = brains.run_brain(d2, "VWAP")[0][0]
+    assert t["state"] == "closed" and t["why"] == "stop" and t["exit"] == stop and t["exit_time"] == d2.index[2050]
+
+
+def test_no_hold_messages_after_a_stop(tmp_path):
+    d = fake_bars(20000, seed=3); f, b = FakeFeed(d), FakeBot()
+    svc = Service(f, b, state_file=tmp_path / "state.json", bars=12000)
+    for k in range(12000, 16000, 2):
+        f.i = k; svc.step()
+    open_now = False; bad = []
+    for m in b.out:
+        if m.startswith(("🟢", "🔴")): open_now = True
+        elif m.startswith(("✅", "❌")) or "CLOSE" in m[:40]: open_now = False
+        elif m.startswith("⏱️") and not open_now: bad.append(m[:80])
+    assert not bad, bad
+    assert any(m.startswith("⚪") for m in b.out)          # back to the 30-minute WAIT updates
