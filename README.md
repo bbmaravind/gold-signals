@@ -15,11 +15,17 @@ The VWAP brain (the same rules as the Algo_Trade app) watches gold every minute 
 | ❌ **STOP HIT** | the stop closed the trade (your broker does it on its own) |
 | ⏱️ **HOLD** | every 10 minutes while a trade is open |
 | ⚪ **WAIT** | every 30 minutes while there is no trade, with the reason (quiet market, no signal) |
+| ⚡ **BUSY MARKET STARTS** | gold moved 2x its normal for that time in the last 30 min: bigger moves likely for the next 30 min - 2 h (**no direction**) |
+| 💤 **BUSY MARKET ENDED** | movement back to normal (below 1.2x for 10 minutes), with how long it lasted and how far gold went |
 
 - **VWAP brain:** the 5-minute session VWAP steady signal; enters when it turns BUY/SELL in a busy market (5-min range
   at least 8x the spread). No value-area or volume filter (more signals). Exits when the signal ends.
 - Stop 1.5x the 5-min range, max $4; profit lock (stop to +$8 once +$20 at the $4-risk size); no new trades from 21:00
   server time; waits 10 minutes after a losing trade.
+- **Busy-market alerts** (`busy.py`, on by default; `BUSY_ALERTS=0` turns them off): measured on 5 years of XM gold, when the
+  last 30 minutes moved 2-3x the normal for that time, the next hour was busy 71% of the time (3x or more: 94%; normally 13%).
+  About 0.7 alerts a day, typically lasting ~2 hours, with gold ~$11 away from the start at some point (2026: ~$27). No
+  alerts start before 03:00 server time (the daily reopen spike). They say nothing about up or down.
 - Brain v2 was removed on 22 Dec 2026 (an open Brain v2 trade gets one CLOSE NOW message).
 
 **Backtest Jan 2022 - Dec 2026 on this bot's own data** (Twelve Data-like: no tick volume, $0.32 spread), each trade

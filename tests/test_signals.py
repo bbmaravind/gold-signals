@@ -254,3 +254,48 @@ def test_trade_left_open_by_the_old_version_is_closed_on_the_next_run(tmp_path):
     out = Service(f, b, state_file=tmp_path / "state.json", bars=12000).step()
     assert any("STOP HIT" in m for m in out) and not any(m.startswith("⏱️") for m in out), out
     assert json.loads((tmp_path / "state.json").read_text())["trades"]["VWAP-old-B"]["state"] == "closed"
+
+
+def _burst_bars():
+    d = fake_bars(20000, seed=11).iloc[:13000].copy()
+    k0 = 12600                                                      # a 40-minute burst: ranges x5 and a $15 move
+    while d.index[k0].hour < 9: k0 += 1
+    seg = slice(k0, k0 + 40)
+    mid = (d["high"] + d["low"]) / 2
+    d.iloc[seg, d.columns.get_loc("close")] = d["close"].iloc[seg] + np.linspace(0, 15, 40)
+    d.iloc[seg, d.columns.get_loc("open")] = d["open"].iloc[seg] + np.linspace(0, 15, 40)
+    span = (d["high"] - d["low"]).iloc[seg] * 5
+    d.iloc[seg, d.columns.get_loc("high")] = d[["open", "close"]].iloc[seg].max(axis=1) + span / 2
+    d.iloc[seg, d.columns.get_loc("low")] = d[["open", "close"]].iloc[seg].min(axis=1) - span / 2
+    d.iloc[k0 + 40:, d.columns.get_loc("close")] += 15; d.iloc[k0 + 40:, d.columns.get_loc("open")] += 15
+    d.iloc[k0 + 40:, d.columns.get_loc("high")] += 15; d.iloc[k0 + 40:, d.columns.get_loc("low")] += 15
+    return d, k0
+
+
+def test_busy_ratio_uses_only_the_past():
+    from gold_signals import busy
+    d, k0 = _burst_bars()
+    full = busy.ratio(d); part = busy.ratio(d.iloc[: k0 + 20])
+    assert np.allclose(full[: k0 + 20], part, equal_nan=True)        # adding later candles never changes an earlier value
+    assert np.nanmax(full[k0: k0 + 40]) >= 2.0 and np.nanmedian(full[k0 - 300: k0]) < 1.5
+
+
+def test_busy_start_and_end_messages_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("TREND_CHECK", "0")
+    d, k0 = _burst_bars(); f, b = FakeFeed(d), FakeBot()
+    svc = Service(f, b, state_file=tmp_path / "state.json", bars=12000)
+    for k in range(k0 - 60, k0 + 200, 2):                           # every 2 minutes like GitHub Actions
+        f.i = k; svc.step()
+    starts = [m for m in b.out if m.startswith("⚡")]; ends = [m for m in b.out if m.startswith("💤")]
+    assert len(starts) == 1 and len(ends) == 1, [m[:60] for m in b.out]
+    assert "BUSY MARKET STARTS" in starts[0] and "No direction" in starts[0] and "IST" in starts[0]
+    assert "BUSY MARKET ENDED" in ends[0] and "lasted" in ends[0]
+    assert b.out.index(starts[0]) < b.out.index(ends[0])
+
+
+def test_no_busy_start_at_the_reopen():
+    from gold_signals import busy
+    st = {}
+    assert busy.update(st, pd.Timestamp("2026-12-08 01:05"), 5.0, 100, 101, 99) is None
+    assert busy.update(st, pd.Timestamp("2026-12-08 02:30"), 5.0, 100, 101, 99) is None
+    assert busy.update(st, pd.Timestamp("2026-12-08 10:00"), 2.1, 100, 101, 99)[0] == "start"

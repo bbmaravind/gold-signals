@@ -9,6 +9,8 @@ Each run (every 2 minutes on cron-job.org -> GitHub Actions, or every 10 s on a 
   HOLD       every 10 minutes while a trade is open: where it stands (the bot itself watches the stop it sent, so
              once that stop is touched the HOLD messages stop and WAIT comes every 30 minutes)
   WAIT       every 30 minutes while there is no trade: why (quiet market, no signal ...)
+  BUSY       ⚡ when gold's movement of the last 30 min reaches 2x its normal for that time (a busy market is starting:
+             bigger moves for 30 min - 2 h, NO direction) and 💤 when it calms down (below 1.2x for 10 min) - see busy.py
 A new trade is skipped if another brain holds the opposite trade (only one brain now), so subscribers never get
 "buy" and "sell" at the same time. An open trade of a brain that was removed gets one CLOSE NOW message.
 Run:  python -m gold_signals.main          (PC, runs forever)
@@ -21,7 +23,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from . import brains, config
+from . import brains, busy, config
 from .timeutil import ist_str
 
 SIDE = {1: "BUY", -1: "SELL"}
@@ -133,16 +135,24 @@ class Service:
             prev = pd.Timestamp(self.st["last_bar"])
             todo = [i for i in range(max(0, len(d) - max_catch_up), len(d)) if d.index[i] > prev]
         sent, hold_due, wait_due = [], False, False
+        br = busy.ratio(d) if busy_on() else None
         for i in todo:
             w = d.iloc[: i + 1]
             mv = self._candle(w, sent)
             b = w.index[-1]
+            if br is not None:                                         # busy-market alert: start / end messages
+                ev = busy.update(self.st.setdefault("busy", {}), b, br[i], float(w["close"].iloc[-1]), float(w["high"].iloc[-1]), float(w["low"].iloc[-1]))
+                if ev and str(b) >= (self.st["started"] or ""):
+                    kind, info = ev
+                    self._send(busy.fmt_start(info, br[i], ist_str) if kind == "start" else busy.fmt_end(info, ist_str), sent)
             hold_due = hold_due or b.minute % 10 == 9
             wait_due = wait_due or (b.minute % 30 == 29 and b.dayofweek < 5)
         self.st["last_bar"] = str(last)
         price = float(d["close"].iloc[-1])
         opened = [t for t in self.st["trades"].values() if t["state"] == "open"]
         self.st["status"] = fmt_hold(opened, price, last) if opened else fmt_wait(mv, last)
+        if self.st.get("busy", {}).get("on"):
+            self.st["status"] += f"\n⚡ Busy market since {ist_str(pd.Timestamp(self.st['busy']['start']))}"
         new_msg = any(m.startswith(("🟢", "🔴", "🛡️", "✅", "❌")) for m in sent)
         if opened and hold_due and not new_msg:
             self._send(fmt_hold(opened, price, last), sent)
@@ -215,6 +225,10 @@ class Service:
         for tid in [k for k, v in book.items() if v["state"] != "open" and str(v.get("signal_time")) < cut]:
             book.pop(tid)
         return brains.market_view(w, frames)
+
+
+def busy_on():
+    return (config.get("BUSY_ALERTS", "1") or "1").lower() not in ("0", "off", "no", "false")
 
 
 def _ts(x):
