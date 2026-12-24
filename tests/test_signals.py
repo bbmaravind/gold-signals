@@ -204,3 +204,38 @@ def test_no_hold_messages_after_a_stop(tmp_path):
         elif m.startswith("⏱️") and not open_now: bad.append(m[:80])
     assert not bad, bad
     assert any(m.startswith("⚪") for m in b.out)          # back to the 30-minute WAIT updates
+
+
+def test_stop_in_our_message_ends_the_trade_even_if_the_brain_still_holds_it(tmp_path, monkeypatch):
+    """XM closes the trade at the stop we SENT. If the brain's own copy of the trade still looks open (its re-computed
+    entry / stop differ a little), the bot must still say STOP HIT once, then only WAIT every 30 min - no more HOLD."""
+    d = fake_bars(20000, seed=5)
+    assert len(d) > 12500
+    sig = d.index[12100]
+    entry = float(d["close"].iloc[12100]); stop = round(entry - 3.0, 2)
+    def fake_run_all(w):
+        last = w.index[-1]
+        if last < sig:
+            return [], {"VWAP": pd.DataFrame({"vwap_side": [1], "close": [w["close"].iloc[-1]], "swing_x": [9.0], "vwap": [entry],
+                                               "va_lo": [np.nan], "va_hi": [np.nan]}, index=[last])}
+        s0 = stop if last == sig else round(stop - 1.0, 2)          # what we SENT vs the brain's later re-computed stop
+        t = dict(id="VWAP-test-B", brain="VWAP", side=1, signal_time=sig, entry=entry, stop0=s0, stop=s0,
+                 lots=0.01, lock_time=None, lock_stop=None, exit_time=None, exit=None, why=None, usd=None, R=None, state="open",
+                 pending="enter" if last == sig else None)
+        f = pd.DataFrame({"vwap_side": [1], "close": [w["close"].iloc[-1]], "swing_x": [9.0], "vwap": [entry], "va_lo": [np.nan], "va_hi": [np.nan]}, index=[last])
+        return [t], {"VWAP": f}                                     # the brain keeps the trade open (its stop is $1 lower)
+    monkeypatch.setattr(brains, "run_all", fake_run_all)
+    d.loc[d.index[12101]:, "low"] = np.maximum(d["low"].iloc[12101:], stop + 0.5)
+    d.loc[d.index[12150], "low"] = stop                             # our stop touched 50 minutes after the entry
+    d["high"] = d[["high", "low", "open", "close"]].max(axis=1)
+    f, b = FakeFeed(d), FakeBot()
+    svc = Service(f, b, state_file=tmp_path / "state.json", bars=12000)
+    for k in range(12090, 12400):
+        f.i = k; svc.step()
+    enters = [m for m in b.out if m.startswith("🟢")]
+    stops = [i for i, m in enumerate(b.out) if "STOP HIT" in m]
+    assert len(enters) == 1 and len(stops) == 1, b.out
+    after = b.out[stops[0] + 1:]
+    assert not any(m.startswith("⏱️") for m in after), after       # no HOLD after the stop
+    assert any(m.startswith("⚪") for m in after)                   # WAIT every 30 min instead
+    assert json.loads((tmp_path / "state.json").read_text())["trades"]["VWAP-test-B"]["state"] == "closed"

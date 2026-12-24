@@ -6,7 +6,8 @@ Each run (every 2 minutes on cron-job.org -> GitHub Actions, or every 10 s on a 
   MOVE STOP  the trade is far enough in profit: move the stop to lock profit
   CLOSE NOW  the brain's signal ended (or the 22:00 server-time session end): close at market
   STOP HIT   the stop closed it (your broker does this on its own)
-  HOLD       every 10 minutes while a trade is open: where it stands
+  HOLD       every 10 minutes while a trade is open: where it stands (the bot itself watches the stop it sent, so
+             once that stop is touched the HOLD messages stop and WAIT comes every 30 minutes)
   WAIT       every 30 minutes while there is no trade: why (quiet market, no signal ...)
 A new trade is skipped if another brain holds the opposite trade (only one brain now), so subscribers never get
 "buy" and "sell" at the same time. An open trade of a brain that was removed gets one CLOSE NOW message.
@@ -162,8 +163,25 @@ class Service:
                 old.update(state="closed", why="brain removed", close_sent=True, exit=price, exit_time=str(last))
                 self._send(fmt_close_now(old, price), sent)
                 continue
+            # The stop subscribers actually set is the one in our ENTER / MOVE STOP message. The brain re-computes the trade
+            # with the real next-minute entry, so its own stop can be a little different - then XM closed the trade while
+            # the brain still saw it open and the bot kept sending HOLD every 10 minutes. So the bot checks THIS stop
+            # itself on every candle after the entry (same $0.20 buffer for the feed / broker price difference).
+            stop_now = float(old["lock_stop"] if old.get("lock_sent") and old.get("lock_stop") is not None else old["stop0"])
+            bar = w.iloc[-1]; sp_ = float(bar.get("spread", 0) or 0) * 0.01
+            if last > _ts(old["signal_time"]):
+                lo_, hi_ = float(bar["low"]), float(bar["high"]) + sp_
+                if (old["side"] > 0 and lo_ <= stop_now + brains.STOP_BUFFER) or (old["side"] < 0 and hi_ >= stop_now - brains.STOP_BUFFER):
+                    old.update(state="closed", exit=stop_now, why="locked stop" if old.get("lock_sent") else "stop", exit_time=str(last))
+                    self._send(fmt_stopped(old), sent)
+                    continue
             t = now.get(tid)
-            if t is None:
+            if t is None:                                              # the brain no longer lists it: end it by its own rules
+                side_now = int(frames["VWAP"]["vwap_side"].iloc[-1]) if "VWAP" in frames and "vwap_side" in frames["VWAP"] else old["side"]
+                why = "close hour" if last.hour >= brains.CLOSE_AT else ("signal" if side_now != old["side"] else None)
+                if why:
+                    old.update(state="closed", why=why, close_sent=True, exit=price, exit_time=str(last))
+                    self._send(fmt_close_now(old, price), sent)
                 continue
             if t.get("lock_time") is not None and not old.get("lock_sent"):
                 old.update(lock_stop=t["lock_stop"], lock_sent=True)
