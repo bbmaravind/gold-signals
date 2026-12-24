@@ -239,3 +239,18 @@ def test_stop_in_our_message_ends_the_trade_even_if_the_brain_still_holds_it(tmp
     assert not any(m.startswith("⏱️") for m in after), after       # no HOLD after the stop
     assert any(m.startswith("⚪") for m in after)                   # WAIT every 30 min instead
     assert json.loads((tmp_path / "state.json").read_text())["trades"]["VWAP-test-B"]["state"] == "closed"
+
+
+def test_trade_left_open_by_the_old_version_is_closed_on_the_next_run(tmp_path):
+    """A trade stuck as open in the bot's memory whose sent stop was touched an hour ago: STOP HIT at the next run."""
+    d = fake_bars(20000, seed=9).iloc[:13000].copy()
+    sig = d.index[-90]; entry = float(d["close"].iloc[-90]); stop = round(entry - 3.0, 2)
+    d.loc[d.index[-60], "low"] = stop - 0.5                       # touched 60 minutes ago
+    d.loc[d.index[-59]:, ["open", "high", "low", "close"]] = entry + 5     # and far away now
+    st = {"trades": {"VWAP-old-B": {"id": "VWAP-old-B", "brain": "VWAP", "side": 1, "signal_time": str(sig), "entry": entry,
+                                    "stop0": stop, "state": "open"}}, "last_bar": str(d.index[-2]), "started": str(d.index[-200]), "status": ""}
+    (tmp_path / "state.json").write_text(json.dumps(st))
+    f, b = FakeFeed(d), FakeBot(); f.i = len(d)
+    out = Service(f, b, state_file=tmp_path / "state.json", bars=12000).step()
+    assert any("STOP HIT" in m for m in out) and not any(m.startswith("⏱️") for m in out), out
+    assert json.loads((tmp_path / "state.json").read_text())["trades"]["VWAP-old-B"]["state"] == "closed"

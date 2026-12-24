@@ -168,11 +168,15 @@ class Service:
             # the brain still saw it open and the bot kept sending HOLD every 10 minutes. So the bot checks THIS stop
             # itself on every candle after the entry (same $0.20 buffer for the feed / broker price difference).
             stop_now = float(old["lock_stop"] if old.get("lock_sent") and old.get("lock_stop") is not None else old["stop0"])
-            bar = w.iloc[-1]; sp_ = float(bar.get("spread", 0) or 0) * 0.01
             if last > _ts(old["signal_time"]):
-                lo_, hi_ = float(bar["low"]), float(bar["high"]) + sp_
-                if (old["side"] > 0 and lo_ <= stop_now + brains.STOP_BUFFER) or (old["side"] < 0 and hi_ >= stop_now - brains.STOP_BUFFER):
-                    old.update(state="closed", exit=stop_now, why="locked stop" if old.get("lock_sent") else "stop", exit_time=str(last))
+                # the first stop: every candle since the entry (also closes a trade left open by the older bot version);
+                # a locked stop: from now on
+                seg = w[w.index > _ts(old["signal_time"])] if not old.get("lock_sent") else w.iloc[-1:]
+                lo_s, hi_s = seg["low"].astype(float), seg["high"].astype(float) + seg["spread"].astype(float) * 0.01
+                hit = (lo_s <= stop_now + brains.STOP_BUFFER) if old["side"] > 0 else (hi_s >= stop_now - brains.STOP_BUFFER)
+                if bool(hit.any()):
+                    when = hit[hit].index[0]
+                    old.update(state="closed", exit=stop_now, why="locked stop" if old.get("lock_sent") else "stop", exit_time=str(when))
                     self._send(fmt_stopped(old), sent)
                     continue
             t = now.get(tid)
