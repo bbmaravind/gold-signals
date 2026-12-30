@@ -147,42 +147,25 @@ def _context(r):
 
 
 def fmt_start(r, ist):
-    return (f"⚡ <b>GOLD FAST MOVE LIKELY</b> - {ist(pd.Timestamp(r['time']))} · gold {_m(r['price'])}\n"
-            f"<b>{r['p'] * 100:.0f}% confident</b> gold touches <b>{_m(r['up'])}</b> (+$5) or <b>{_m(r['down'])}</b> (-$5) within the next 5 minutes.\n"
-            f"{_context(r)}\n"
-            f"<i>Direction: not predictable - up and down were about 50/50 in the tests. Updates every 5 min until it calms down.</i>")
+    return (f"🔥 <b>GOLD BUSY</b> - {ist(pd.Timestamp(r['time']))}\n"
+            f"Gold {_m(r['price'])}. A big move (about $5) is likely in the next few minutes.\n"
+            f"It can go UP or DOWN - wait for the direction before trading.")
 
 
-def fmt_busy(r, state, moved, ist):
-    came = "" if moved is None else (f" · last 5 min moved up to ${moved:.1f}" + (" ✅" if moved >= MOVE else ""))
-    return (f"⚡ <b>Still busy</b> - {ist(pd.Timestamp(r['time']))} · gold {_m(r['price'])} · <b>{r['p'] * 100:.0f}%</b> for ±$5 in the "
-            f"next 5 min ({_m(r['down'])} / {_m(r['up'])}){came}")
+def fmt_busy(r, state, moved, ist):          # no longer sent: one BUSY and one QUIET message per move
+    return fmt_start(r, ist)
 
 
 def fmt_quiet(r, state, ist):
-    a = pd.Timestamp(state["since"]); b = pd.Timestamp(r["time"]); mins = int((b - a).total_seconds() // 60)
-    span = f"{mins // 60} h {mins % 60:02d} min" if mins >= 60 else f"{mins} min"
-    return (f"💤 <b>GOLD MARKET QUIET</b> - {ist(b)} · gold {_m(r['price'])} · {r['p'] * 100:.0f}% for ±$5 in the next 5 min.\n"
-            f"The fast move is over: it lasted {span} (from {ist(a)}), gold went from {_m(state['start_price'])} to {_m(r['price'])} "
-            f"({r['price'] - state['start_price']:+.2f}); a $5 move came in {state.get('hits', 0)} of {state.get('checks', 0)} checks.\n"
-            f"Next alert when the next fast move is likely.")
+    return (f"😴 <b>GOLD QUIET</b> - {ist(pd.Timestamp(r['time']))}\n"
+            f"Gold {_m(r['price'])}. The fast move is over. No buy or sell now.")
 
 
 def fmt_status(r, state, ist, stale_min=None):
-    if r is None:
-        return "📊 <b>GOLD STATUS</b>\nNot enough recent candles yet (the market may be closed). Try again in a few minutes."
-    t = pd.Timestamp(r["time"])
-    head = f"📊 <b>GOLD STATUS</b> - {ist(t)} · gold {_m(r['price'])}"
-    if stale_min is not None and stale_min > 15:
-        head += f"\n<i>Last candle {stale_min:.0f} min ago - the market may be closed.</i>"
-    mood = (f"⚡ <b>BUSY</b> since {ist(pd.Timestamp(state['since']))}" if state.get("busy") else
-            ("⚡ <b>FAST MOVE LIKELY</b>" if r["p"] >= ALERT_ON else ("🟡 <b>ACTIVE</b>" if r["p"] >= STAY_BUSY else "💤 <b>QUIET</b>")))
-    rows = [head, f"{mood} · <b>{r['p'] * 100:.0f}%</b> chance gold touches {_m(r['up'])} (+$5) or {_m(r['down'])} (-$5) within 5 min"]
-    rows.append("Last 5 five-min candles:")
-    for c in r["candles"]:
-        arrow = "▲" if c["close"] > c["open"] else ("▼" if c["close"] < c["open"] else "•")
-        vol = f" · vol {c['volume']:.0f}" if c["volume"] else ""
-        rows.append(f"  {ist(pd.Timestamp(c['end']))} {arrow} {_m(c['open'])} → {_m(c['close'])} · range ${c['range']:.2f}{vol}")
-    rows.append(_context(r))
-    rows.append(f"<i>Direction: about 50/50 - this is a speed alert, not a buy/sell signal. Alert at {ALERT_ON:.0%}+, quiet below {STAY_BUSY:.0%}.</i>")
-    return "\n".join(rows)
+    if r is None or (stale_min is not None and stale_min > 15):
+        return "😴 <b>GOLD: market closed or no fresh prices.</b> Try again later."
+    t = ist(pd.Timestamp(r["time"]))
+    if state.get("busy") or r["p"] >= ALERT_ON:
+        return (f"🔥 <b>GOLD BUSY</b> - {t} · gold {_m(r['price'])}\n"
+                f"A big move is likely soon. It can go UP or DOWN.")
+    return f"😴 <b>GOLD QUIET</b> - {t} · gold {_m(r['price'])}\nNo big move expected. No buy or sell now."

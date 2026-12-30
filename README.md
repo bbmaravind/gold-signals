@@ -9,10 +9,9 @@ online prices (Twelve Data), or on your PC with MetaTrader 5.
 
 | Message | When |
 |---|---|
-| ⚡ **GOLD FAST MOVE LIKELY** | the confidence reaches **60%**: the price, the two levels (+$5 / -$5) and the last 5 five-minute candles |
-| ⚡ **Still busy** | every 5 minutes after that while the confidence stays at **40%+**, with how far gold moved in the last 5 minutes (✅ when it reached $5) |
-| 💤 **GOLD MARKET QUIET** | after 2 checks in a row below 40%: how long the fast market lasted and where gold went - then nothing until the next fast move |
-| 📊 `/status` | any time: busy or quiet, the confidence now, both levels, the last 5 five-minute candles (with tick volume on MT5) |
+| 🔥 **GOLD BUSY** | the confidence of a ~$5 move in the next 5 minutes reaches **60%** - up or down, the bot does not say which |
+| 😴 **GOLD QUIET** | after 2 checks in a row below 40%: the move is over, no buy or sell - then nothing until the next busy market |
+| 📊 `/status` | any time: one line - GOLD BUSY or GOLD QUIET right now |
 
 It never says up or down - see "Direction" below.
 

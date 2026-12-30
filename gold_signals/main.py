@@ -66,8 +66,6 @@ class Service:
             if ev and fresh and t == todo[-1]:
                 if ev == "start":
                     self._send(move5.fmt_start(r, ist_str), sent)
-                elif ev == "busy":
-                    self._send(move5.fmt_busy(r, self.st["move"], moved, ist_str), sent)
                 elif ev == "quiet":
                     self._send(move5.fmt_quiet(r, self.st["move"], ist_str), sent)
             self.st["last_reading"] = {k: r[k] for k in ("time", "price", "p")}

@@ -69,13 +69,7 @@ class Bot:
             self._save()
 
 
-WELCOME = ("✅ <b>You will receive GOLD (XAUUSD) fast-move alerts</b> - Monday to Friday.\n\n"
-           "Every 5 minutes the bot checks the last 5 five-minute candles and estimates how likely gold is to touch "
-           "<b>+$5 or -$5</b> from the current price within the next 5 minutes.\n"
-           "⚡ <b>FAST MOVE LIKELY</b> when that reaches 60% - with both price levels and the last 5 candles.\n"
-           "⚡ <b>Still busy</b> every 5 minutes while it stays at 40% or more.\n"
-           "💤 <b>MARKET QUIET</b> once it calms down - then nothing until the next fast move.\n\n"
-           "Tested on unseen Jul-Dec 2026 gold: when it said 60-80%, a $5 move came 69% of the time; 80%+ came 87%. "
-           "About 2-3 alerts a day. It does NOT say up or down (that was a coin flip in the tests) - it is a speed alert, "
-           "not a buy/sell signal.\n"
-           "/status any time for the reading now · /stop to leave.")
+WELCOME = ("✅ <b>You will get GOLD alerts</b> (Monday to Friday).\n\n"
+           "🔥 <b>GOLD BUSY</b> = a big move is coming in the next few minutes (up or down).\n"
+           "😴 <b>GOLD QUIET</b> = the move is over, no buy or sell.\n\n"
+           "Send /status any time to see if gold is busy or quiet now · /stop to leave.")

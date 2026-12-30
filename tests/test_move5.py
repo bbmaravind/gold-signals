@@ -78,12 +78,13 @@ def test_service_alerts_on_a_burst_then_quiet(tmp_path):
         feed.now = now
         svc.step(now=now + pd.Timedelta(seconds=20))
     kinds = [m.split("</b>")[0] for m in bot.msgs]
-    assert any("FAST MOVE LIKELY" in k for k in kinds), bot.msgs[:3]
-    first = kinds.index(next(k for k in kinds if "FAST MOVE LIKELY" in k))
-    assert any("Still busy" in k for k in kinds[first:]) and any("MARKET QUIET" in k for k in kinds[first:])
+    assert any("GOLD BUSY" in k for k in kinds), bot.msgs[:3]
+    first = kinds.index(next(k for k in kinds if "GOLD BUSY" in k))
+    assert any("GOLD BUSY" in k for k in kinds[first:]) and any("GOLD QUIET" in k for k in kinds[first:]) and not any("Still busy" in k for k in kinds)
+    assert sum("GOLD BUSY" in k for k in kinds) == sum("GOLD QUIET" in k for k in kinds)   # one BUSY + one QUIET per move
     assert all("BUY" not in m and "SELL" not in m for m in bot.msgs)
     st = svc.status_text()
-    assert "GOLD STATUS" in st and "Last 5 five-min candles" in st and "+$5" in st
+    assert ("GOLD QUIET" in st or "GOLD BUSY" in st) and len(st.splitlines()) <= 2
     saved = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
     assert saved["version"] == 2 and saved["last_check"]
 
@@ -114,4 +115,4 @@ def test_server_clock_is_london_plus_two():
 
 def test_welcome_text_has_no_buy_sell():
     w = telegram.WELCOME
-    assert "fast-move" in w and "+$5 or -$5" in w and "BUY" not in w and "SELL" not in w
+    assert "GOLD BUSY" in w and "GOLD QUIET" in w and "BUY" not in w and "SELL" not in w
