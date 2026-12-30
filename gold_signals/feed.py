@@ -51,8 +51,8 @@ class MT5Feed:
 class TwelveDataFeed:
     """Gold 1-minute prices from Twelve Data (https://twelvedata.com, free key: 8 calls a minute, 800 a day).
     No MT5 needed, so it runs anywhere (GitHub Actions). Candles are kept in data/bars.pkl and only the new ones are
-    downloaded each run. Twelve Data has no tick volume or spread: the VWAP is time-weighted and the spread is a fixed
-    $0.55 (XM's typical gold spread in 2026; it was $0.32 before 23 Dec 2026) - tested on 2022-2026 with the same rules, the results held (see README)."""
+    downloaded each run. Twelve Data has no tick volume: the fast-move model uses price ranges only (volume added nothing
+    in the tests), so it reads the same on Twelve Data and MT5."""
     URL = "https://api.twelvedata.com/time_series"
 
     def __init__(self, key=None, symbol=None, cache=None, spread_points=55):
@@ -84,9 +84,9 @@ class TwelveDataFeed:
 
     @staticmethod
     def to_server(idx_utc):
-        """UTC -> XM server time (New York + 7 h), the clock the rules were tested on."""
-        ny = idx_utc.tz_localize("UTC").tz_convert("America/New_York").tz_localize(None)
-        return ny + pd.Timedelta(hours=7)
+        """UTC -> XM server time (London + 2 h, European daylight saving), the clock the model was trained on."""
+        from .timeutil import utc_index_to_server
+        return utc_index_to_server(idx_utc)
 
     def bars(self, count=60000):
         have = pd.read_pickle(self.cache) if self.cache.exists() else pd.DataFrame()

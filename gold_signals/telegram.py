@@ -1,5 +1,5 @@
 """Telegram: a bot cannot message a phone number - each person opens the bot and sends  /start <ACCESS_CODE>  once.
-The bot then sends every signal to all chats that joined. /stop leaves, /status shows the market now."""
+The bot then sends every alert to all chats that joined. /stop leaves, /status shows the market now."""
 import json
 import threading
 
@@ -57,26 +57,25 @@ class Bot:
             if text.startswith("/start"):
                 code = text[len("/start"):].strip()
                 if self.code and code != self.code:
-                    self.send(chat, "Send  /start  followed by the access code to receive the gold signals.")
+                    self.send(chat, "Send  /start  followed by the access code to receive the gold alerts.")
                 else:
                     self.state["chats"][chat] = name
                     self.send(chat, WELCOME)
             elif text.startswith("/stop") and chat in self.state["chats"]:
-                self.state["chats"].pop(chat, None); self.send(chat, "You will no longer receive the gold signals. /start CODE to join again.")
+                self.state["chats"].pop(chat, None); self.send(chat, "You will no longer receive the gold alerts. /start CODE to join again.")
             elif text.startswith("/status") and chat in self.state["chats"] and on_status:
                 self.send(chat, on_status())
         if res:
             self._save()
 
 
-WELCOME = ("✅ <b>You will receive the GOLD (XAUUSD) signals</b> - Monday to Friday.\n\n"
-           "The VWAP brain watches gold every minute and tells you exactly what to do:\n"
-           "🟢/🔴 <b>BUY / SELL NOW</b> with the stop loss (never more than $4 away = $4 risk at 0.01 lot). No fixed target.\n"
-           "🛡️ <b>MOVE STOP</b> when the trade is far enough in profit, so it can no longer lose.\n"
-           "✅/❌ <b>CLOSE NOW</b> when the brain's signal ends - close at market. Your stop closes losers on its own.\n"
-           "⏱️ HOLD update every 10 min while a trade is open, ⚪ WAIT status every 30 min when there is none.\n\n"
-           "<b>Be ready for this:</b> about 1 trade in 5 wins. Most trades lose up to $4 (at 0.01 lot); the profit comes from "
-           "the few that run $20-50+. Losing streaks of 10+ trades happen, and the worst drop in the backtest was about $720 "
-           "at 0.01 lot. Backtest 2022-2026: about 2-6 trades a day, 37 of 60 months up, 2023 and 2025 about flat.\n"
-           "/status any time · /stop to leave.\n"
-           "<i>Backtested rules, not financial advice. Use a demo account.</i>")
+WELCOME = ("✅ <b>You will receive GOLD (XAUUSD) fast-move alerts</b> - Monday to Friday.\n\n"
+           "Every 5 minutes the bot checks the last 5 five-minute candles and estimates how likely gold is to touch "
+           "<b>+$5 or -$5</b> from the current price within the next 5 minutes.\n"
+           "⚡ <b>FAST MOVE LIKELY</b> when that reaches 60% - with both price levels and the last 5 candles.\n"
+           "⚡ <b>Still busy</b> every 5 minutes while it stays at 40% or more.\n"
+           "💤 <b>MARKET QUIET</b> once it calms down - then nothing until the next fast move.\n\n"
+           "Tested on unseen Jul-Dec 2026 gold: when it said 60-80%, a $5 move came 69% of the time; 80%+ came 87%. "
+           "About 2-3 alerts a day. It does NOT say up or down (that was a coin flip in the tests) - it is a speed alert, "
+           "not a buy/sell signal.\n"
+           "/status any time for the reading now · /stop to leave.")

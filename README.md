@@ -1,86 +1,85 @@
-# Gold Signals
+# Gold fast-move alerts
 
-A small personal Telegram bot that posts **GOLD (XAUUSD) buy / sell signals**, Monday to Friday, to every phone that
-joined it. It runs by itself on GitHub Actions with online prices (Twelve Data), or on your PC with MetaTrader 5.
+A small personal Telegram bot for **GOLD (XAUUSD)**. It sends **no buy or sell signals**. Every 5 minutes it estimates
+how likely gold is to move fast - to touch **+$5 or -$5 from the current price within the next 5 minutes** - and tells
+you when a fast market starts, while it lasts, and when it is quiet again. It runs by itself on GitHub Actions with
+online prices (Twelve Data), or on your PC with MetaTrader 5.
 
 ## What it sends
 
-The VWAP brain (the same rules as the Algo_Trade app) watches gold every minute and sends step-by-step instructions:
-
-| Message | Meaning |
+| Message | When |
 |---|---|
-| 🟢 / 🔴 **BUY / SELL NOW** | enter at market, with the stop loss (never more than $4 away = $4 risk at 0.01 lot). No fixed target. |
-| 🛡️ **MOVE STOP** | the trade has been far in profit: move the stop to the given price - it can no longer lose |
-| ✅ / ❌ **CLOSE NOW** | the brain's signal ended (or 22:00 server time): close at market |
-| ❌ **STOP HIT** | the stop closed the trade (your broker does it on its own) |
-| ⏱️ **HOLD** | every 10 minutes while a trade is open |
-| ⚪ **WAIT** | every 30 minutes while there is no trade, with the reason (quiet market, no signal) |
-| ⚡ **BUSY MARKET STARTS** | gold moved 2x its normal for that time in the last 30 min: bigger moves likely for the next 30 min - 2 h (**no direction**) |
-| 💤 **BUSY MARKET ENDED** | movement back to normal (below 1.2x for 10 minutes), with how long it lasted and how far gold went |
+| ⚡ **GOLD FAST MOVE LIKELY** | the confidence reaches **60%**: the price, the two levels (+$5 / -$5) and the last 5 five-minute candles |
+| ⚡ **Still busy** | every 5 minutes after that while the confidence stays at **40%+**, with how far gold moved in the last 5 minutes (✅ when it reached $5) |
+| 💤 **GOLD MARKET QUIET** | after 2 checks in a row below 40%: how long the fast market lasted and where gold went - then nothing until the next fast move |
+| 📊 `/status` | any time: busy or quiet, the confidence now, both levels, the last 5 five-minute candles (with tick volume on MT5) |
 
-- **VWAP brain:** the 5-minute session VWAP steady signal; enters when it turns BUY/SELL in a busy market (5-min range
-  at least 8x the spread). No value-area or volume filter (more signals). Exits when the signal ends.
-- Stop 1.5x the 5-min range, max $4; profit lock (stop to +$8 once +$20 at the $4-risk size); no new trades from 21:00
-  server time; waits 10 minutes after a losing trade.
-- **Busy-market alerts** (`busy.py`, on by default; `BUSY_ALERTS=0` turns them off): measured on 5 years of XM gold, when the
-  last 30 minutes moved 2-3x the normal for that time, the next hour was busy 71% of the time (3x or more: 94%; normally 13%).
-  About 0.7 alerts a day, typically lasting ~2 hours, with gold ~$11 away from the start at some point (2026: ~$27). No
-  alerts start before 03:00 server time (the daily reopen spike). They say nothing about up or down.
-- Brain v2 was removed on 22 Dec 2026 (an open Brain v2 trade gets one CLOSE NOW message).
+It never says up or down - see "Direction" below.
 
-**Backtest Jan 2022 - Dec 2026 on this bot's own data** (Twelve Data-like: no tick volume, $0.32 spread), each trade
-risking $4: about **2.6 trades a day** (5.8 a day in the last 12 months), **about 1 trade in 5 wins** (losers about $4,
-winners often $20-50+), **+$1,092 over 5 years**, worst drop **$719**, **37 of 60 months up**. By year: 2022 +$75,
-2023 -$13, 2024 +$357, 2025 +$1, 2026 +$673. At 0.01 lot every trade risks the stop distance (up to $4), so a small
-account can be wiped out by a long losing streak - use a demo account. Backtests are not a promise. Not financial advice.
+## How it decides (`gold_signals/move5.py`)
+
+At every 5-minute candle close the model looks at **the last 5 five-minute candles** - their ranges, bodies and where
+they closed - plus the normal range for that time of day (median of the previous 7 days) and the last 2 hours / day.
+It is a LightGBM model trained on XM gold 1-minute candles.
+
+**Tested honestly:** trained on Jan 2025 - Jun 2026, then run on unseen Jul - Dec 2026 (AUC 0.80):
+
+| The bot says | A ±$5 touch within 5 minutes really came |
+|---|---|
+| under 10% | 6% |
+| 20-40% | 27% |
+| 40-60% | 50% |
+| 60-80% | 69% |
+| 80-100% | 87% |
+
+- With the 60% / 40% settings: about **2.7 alerts a day**; after an alert a $5 move followed **70%** of the time
+  (typical biggest move $6.9). While quiet, a $5 move still happens in ~16% of 5-minute windows (2026 gold is lively).
+- **Tick volume** was tested and added nothing (AUC 0.801 vs 0.799): the candle ranges already carry it. So the model
+  uses price only and works the same on Twelve Data (no volume) and MT5. Volume is still shown when available.
+- **Direction:** when a $5 move came, up first and down first were 48% / 52%, and nothing in the last candles predicted
+  it (52% right at best). So the bot gives both levels and no side.
+- No new alerts in server hours 0 and 23 (the daily rollover, when the spread jumps).
+- The shipped model was re-trained on Jan 2025 - Dec 2026. Gold's volatility changes (a $5 move in 5 minutes: 1% of
+  windows in 2024, 10% in 2025, 31% in 2026), so **re-train every month or two** (below).
+- XM's server clock is **London + 2 hours** (European daylight saving); times are shown in IST.
 
 ## Run it on GitHub (no PC needed) - recommended
 
-cron-job.org starts the bot on GitHub every 2 minutes (GitHub's own schedule ran only every few hours). Gold prices come from **Twelve Data** (online), so MT5 and
-your PC can be off.
+cron-job.org starts the bot on GitHub every 2 minutes. Gold prices come from **Twelve Data**, so MT5 and your PC can be off.
 
 1. **Telegram bot**: in Telegram open **@BotFather** → `/newbot` → copy the token.
-2. **Twelve Data key**: sign up free at twelvedata.com → copy your API key. The free plan allows 800 calls a day; the
-   bot uses one call per run (about 720 a day at every 2 minutes). The free plan is for personal use only - a paid
-   service needs one of Twelve Data's business plans.
-3. **Push this folder to GitHub** (see "Push to GitHub" below).
-4. On github.com open the repo → **Settings → Secrets and variables → Actions → New repository secret** and add:
-   `TELEGRAM_BOT_TOKEN`, `TWELVEDATA_API_KEY`, `ACCESS_CODE` (any code you choose).
-5. **Start it every 2 minutes from cron-job.org** (GitHub's own schedule ran only every few hours): a fine-grained
-   GitHub token with *Actions: Read and write* on this repo only, and a cron-job.org job every 2 minutes:
-   `POST https://api.github.com/repos/<you>/gold-signals/actions/workflows/signals.yml/dispatches`, headers
-   `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`,
-   body `{"ref":"main"}` - the answer must be 204.
-6. On each phone: open your bot in Telegram and send `/start YOURCODE`. Telegram bots cannot message a phone number -
-   each phone joins once this way. `/status` (answered at the next run, within ~2 min), `/stop` to leave.
+2. **Twelve Data key**: sign up free at twelvedata.com → copy your API key (free plan: 800 calls a day; the bot uses one
+   call per run, about 720 a day at every 2 minutes; personal use only).
+3. Push this folder to GitHub.
+4. On github.com: repo → **Settings → Secrets and variables → Actions** → add `TELEGRAM_BOT_TOKEN`, `TWELVEDATA_API_KEY`,
+   `ACCESS_CODE` (any code you choose), optional `TELEGRAM_CHAT_IDS`.
+5. **cron-job.org every 2 minutes**: a fine-grained GitHub token with *Actions: Read and write* on this repo only, and a
+   job `POST https://api.github.com/repos/<you>/gold-signals/actions/workflows/signals.yml/dispatches` with headers
+   `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, body
+   `{"ref":"main"}` (answer 204).
+6. On each phone: open the bot and send `/start YOURCODE`. `/status` any time (answered at the next run, within ~2 min),
+   `/stop` to leave.
 
-Good to know:
-- **Public repo** (unlimited free Actions minutes). A run every 2 minutes is far beyond a private repo's 2,000 free
-  minutes a month. Tokens stay secret either way (GitHub Secrets). GitHub Actions is meant for software projects - a
-  paid service should run on its own small server.
-- **Delays.** Runs can start late. An instruction always shows the price at that moment - check it before acting.
-- **Memory.** Candles, joined phones and open trades are kept in GitHub's Actions cache. If it is ever lost, phones
-  simply send `/start CODE` again (or put chat ids in the `TELEGRAM_CHAT_IDS` secret so they never need to).
-- **Prices.** Twelve Data's gold price is close to XM's but not identical and has no tick volume; the brains were
-  tested on exactly that (see above).
-- Run it in one place only (GitHub **or** your PC), or both would answer the same Telegram messages.
+Good to know: runs can start late on GitHub - a check older than 10 minutes when the run finally happens is not announced
+(the next one is). The first run after a long pause downloads ~8 days of 1-minute candles (about 3 Twelve Data calls),
+because "normal for this time of day" needs the previous 7 days. Run it in one place only (GitHub **or** your PC).
 
 ## Run it on your PC instead (with MT5)
 
-1. Install Python 3.10+ and the MetaTrader 5 terminal (XM), log in and keep it running.
+1. Install Python 3.10+ and the XM MetaTrader 5 terminal, log in and keep it running.
 2. Copy `.env.example` to `.env`, set `DATA_SOURCE=mt5`, `TELEGRAM_BOT_TOKEN` and `ACCESS_CODE`.
-3. Double-click **run.bat** (first run creates `.venv` and installs the packages).
+3. Double-click **run.bat** (the first run creates `.venv` and installs the packages).
+
+## Re-train the model
+
+With MT5 open on your PC: `.venv\Scripts\python tools\retrain_move5.py` (needs `pip install lightgbm scikit-learn`).
+It tests on the last 4 months first, then trains on everything since 2025 and writes `gold_signals/move5_model.txt`
+and `move5_meta.json` - commit and push them.
+
 ## Tests
 
 ```
 .venv\Scripts\python -m pytest -q
 ```
 
-## Push to GitHub
-
-Create an empty repository named `gold-signals` on github.com (no README, no .gitignore), then in this folder:
-
-```
-git remote add origin https://github.com/bbmaravind/gold-signals.git
-git push -u origin main
-```
+*A volatility alert for personal use, not financial advice.*
